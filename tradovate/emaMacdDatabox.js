@@ -273,10 +273,77 @@ function fastText(r, ready) {
     return r.warn === -1 ? ["Potentially short", COLORS.potShort] : ["Potentially long", COLORS.potLong];
 }
 
+// ── the Learned row: the lab's learned databox (mnq_chart_lab src/databox_model.mjs) ──────────
+// The person labels stretches of the lab's chart with what the box should read there, and the lab fits a
+// multinomial logistic model to the labels (databox_fit.mjs), which writes its weights into the block
+// below. This row reads every bar with that model: the same 20 features as the lab (each in ATRs, clipped
+// at +-6), class probabilities averaged over the last `smooth` bars, the likeliest reading shown. Every
+// feature comes from bars up to this one, so it is what the box could have shown live. Its EMAs and ATRs
+// are seeded on the first value, as the lab's are (not Tradovate's average of the first n), so the
+// numbers are the lab's own; research/verify_learned_row.mjs holds the two equal bar by bar.
+// <learned-model> (written by mnq_chart_lab/databox_fit.mjs; do not edit by hand)
+const LEARNED = null;
+// </learned-model>
+const LEARNED_NAMES = ["", "Long", "Potentially short", "Short", "Potentially long", "Neutral"];
+const LEARNED_COLORS = ["", COLORS.long, COLORS.potShort, COLORS.short, COLORS.potLong, COLORS.dim];
+const LD = 20, LBACK = 31;
+// the lab's EMA: the first value, then a * x + (1 - a) * prev
+function e1(prev, x, n) { if (prev === undefined || prev === null || !Number.isFinite(prev)) return x; const a = 2 / (n + 1), b = 1 - a; return a * x + b * prev; }
+const lclip = (x) => (Number.isFinite(x) ? Math.max(-6, Math.min(6, x)) : 0);
+const trOf = (h, l, pc) => { if (pc === undefined) return h - l; const a = h - l, b = Math.abs(h - pc), c = Math.abs(l - pc); return a > b ? (a > c ? a : c) : (b > c ? b : c); };
+// One bar of the Learned row from the bar before's. back(k): this bar's record k bars back ({c, h, vw}).
+function learnStep(prev, ms, h, l, c, vw, back, idx) {
+    const L = {
+        n: prev ? prev.n + 1 : 1, c,
+        atr: e1(prev && prev.atr, trOf(h, l, prev ? prev.c : undefined), 14),
+        e3: e1(prev && prev.e3, c, 3), e12: e1(prev && prev.e12, c, 12), e13: e1(prev && prev.e13, c, 13), e26: e1(prev && prev.e26, c, 26)
+    };
+    L.line = L.e12 - L.e26; L.sig = e1(prev && prev.sig, L.line, 9); L.hist = L.line - L.sig;
+    // the 5-minute bars, clock-aligned, each closed on the bar that ends it (or the next bar there is)
+    const bucket = Math.floor(ms / 300000);
+    let agg = prev ? prev.agg : null, f5 = prev ? prev.f5 : null;
+    const close5 = (a, r) => {
+        const o = { k: r ? r.k + 1 : 0, c: a.c, atr: e1(r && r.atr, trOf(a.h, a.l, r ? r.c : undefined), 14), e12: e1(r && r.e12, a.c, 12), e26: e1(r && r.e26, a.c, 26) };
+        o.line = o.e12 - o.e26; o.sig = e1(r && r.sig, o.line, 9); o.hist = o.line - o.sig;
+        o.pg = r ? r.e12 - r.e26 : NaN; o.ph = r ? r.hist : NaN;
+        return o;
+    };
+    if (agg && agg.bucket !== bucket) { f5 = close5(agg, f5); agg = null; }
+    agg = agg ? { bucket, h: Math.max(agg.h, h), l: Math.min(agg.l, l), c } : { bucket, h, l, c };
+    if ((bucket + 1) * 300000 <= ms + 60000) { f5 = close5(agg, f5); agg = null; }
+    L.agg = agg; L.f5 = f5;
+    // the features (the lab's order)
+    const F = new Array(LD).fill(0), a = L.atr;
+    if (a > 0 && idx >= 30) {
+        const p1 = back(1), g = L.e12 - L.e26, gp = p1.e12 - p1.e26, fq = L.e3 - L.e13, fp = p1.e3 - p1.e13;
+        F[0] = lclip(g / a); F[1] = lclip((g - gp) / a); F[2] = lclip(fq / a); F[3] = lclip((fq - fp) / a);
+        F[4] = lclip(L.hist / a); F[5] = lclip((L.hist - p1.hist) / a); F[6] = lclip((L.hist - back(3).hist) / a);
+        F[7] = lclip((c - L.e13) / a); F[8] = lclip((c - L.e26) / a);
+        const A = f5 && f5.k >= 1 ? f5.atr : NaN;
+        if (A > 0) { const G = f5.e12 - f5.e26; F[9] = lclip(G / A); F[10] = lclip((G - f5.pg) / A); F[11] = lclip(f5.hist / A); F[12] = lclip((f5.hist - f5.ph) / A); F[13] = lclip((c - f5.e26) / A); }
+        if (Number.isFinite(vw)) { F[14] = lclip((c - vw) / a); const v15 = back(15).vw; if (Number.isFinite(v15)) F[15] = lclip((vw - v15) / a); }
+        F[16] = lclip((c - back(5).c) / a); F[17] = lclip((c - back(15).c) / a); F[18] = lclip((c - back(30).c) / a);
+        let path = 0; for (let j = 29; j >= 0; j--) path += Math.abs((j === 0 ? c : back(j).c) - back(j + 1).c);
+        F[19] = path > 0 ? Math.abs(c - back(30).c) / path : 0;
+    }
+    // the model's probabilities, and the reading averaged over the last `smooth` bars
+    const m = LEARNED, K = m.classes.length, z = new Array(K);
+    let mx = -Infinity;
+    for (let k = 0; k < K; k++) { const w = m.W[k]; let t = w[LD]; for (let j = 0; j < LD; j++) t += w[j] * ((F[j] - m.mean[j]) / m.sd[j]); z[k] = t; if (t > mx) mx = t; }
+    let tot = 0; for (let k = 0; k < K; k++) { z[k] = Math.exp(z[k] - mx); tot += z[k]; }
+    L.p = z.map((v) => v / tot);
+    let best = -1, bk = 0;
+    for (let k = 0; k < K; k++) { let t = 0; for (let j = Math.min(idx, (m.smooth || 1) - 1); j >= 0; j--) t += (j === 0 ? L : back(j)).p[k]; if (t > best) { best = t; bk = k; } }
+    L.code = a > 0 && idx >= 30 ? m.classes[bk] : 0;
+    return L;
+}
+const learnedOn = (p, is1m) => !!LEARNED && (p.learnedRow === "on" || (p.learnedRow !== "off" && is1m));
+
 class EmaMacdDatabox {
     init() {
         this.st = [];
         this.vwAt = [];    // each bar's RTH VWAP and start time, for the 15-minute slope
+        this.lr = [];      // the Learned row's state on the last LBACK bars
     }
 
     map(d, i) {
@@ -328,6 +395,13 @@ class EmaMacdDatabox {
             S.f5 = fiveStep(prev && prev.f5, barMs, d.high(), d.low(), d.close(), p);
             S.ad = adaptStep(prev && prev.ad, prev, S, barMs, d.high(), d.low(), d.close());
         }
+        // the Learned row (on 1-minute charts by default; it needs the lab's fitted model)
+        if (learnedOn(p, S.is1m)) {
+            const lr = this.lr, back = (k) => lr[idx - k] || { c: NaN, hist: NaN, vw: NaN, e3: NaN, e12: NaN, e13: NaN, e26: NaN, p: [] };
+            const L = learnStep(prev && prev.lr, barMs, d.high(), d.low(), d.close(), S.vw.v, back, idx);
+            L.vw = S.vw.v; lr[idx] = L; S.lr = L;
+            if (idx >= LBACK) lr[idx - LBACK] = undefined;
+        }
         if (idx >= 400) this.vwAt[idx - 400] = undefined;
         this.st[idx] = S;
         if (idx >= KEEP) this.st[idx - KEEP] = undefined;
@@ -353,7 +427,8 @@ class EmaMacdDatabox {
         const rows = [
             { label: `EMA ${p.emaFast}/${p.emaSlow}`, r: S.ema, ready: S.emaReady },
             { label: `MACD ${p.macdFast}/${p.macdSlow}/${p.macdSignal}`, r: S.macd || { side: 0 }, ready: S.macdReady },
-            { label: `Fast EMA ${fastF}/${fastS}`, r: S.fast, ready: S.fastReady, fast: true, hidden: !showFast }
+            { label: `Fast EMA ${fastF}/${fastS}`, r: S.fast, ready: S.fastReady, fast: true, hidden: !showFast },
+            { label: "Learned", learned: true, hidden: !S.lr }
         ];
         const shown = rows.filter((r) => !r.hidden);
         const labelW = Math.max(...shown.map((r) => r.label.length)) * em;
@@ -361,6 +436,7 @@ class EmaMacdDatabox {
         const set = vwapRule(p.vwapSlope), rule = set === "adaptive" && !S.is1m ? "off" : set;
         // the state is bold, wider than `em` a character: size its column for that
         const stateW = (rule === "mark" || rule === "adaptive" ? "Potentially short (weak)" : "Potentially short").length * fs * 0.62;
+        const learnedText = (L) => (!L || !L.code ? ["Warming up", COLORS.dim] : [LEARNED_NAMES[L.code], LEARNED_COLORS[L.code]]);
         const ageW = p.showBars ? "999 bars".length * em : 0;
         // Each line of text is centred in its column. Tradovate's docs do not say which way
         // "leftMiddle" text runs from its point, and read the other way, left-aligned text runs
@@ -393,8 +469,8 @@ class EmaMacdDatabox {
         // every row keeps its keys; a hidden row draws empty text, so the platform still replaces it
         rows.forEach((row, k) => {
             const y = Y(3 + (Math.min(k, shown.length - 1) + 1.5) * step);
-            const [text, fill] = row.hidden ? ["", COLORS.dim] : row.fast ? fastText(row.r, row.ready) : stateText(row.r, row.ready, S.slope || 0, rule, S.ad ? S.ad.mode : 0);
-            const n = !row.fast && !row.hidden && row.ready && row.r.side !== 0 ? row.r.bars : 0;
+            const [text, fill] = row.hidden ? ["", COLORS.dim] : row.learned ? learnedText(S.lr) : row.fast ? fastText(row.r, row.ready) : stateText(row.r, row.ready, S.slope || 0, rule, S.ad ? S.ad.mode : 0);
+            const n = !row.fast && !row.learned && !row.hidden && row.ready && row.r.side !== 0 ? row.r.bars : 0;
             items.push(
                 { tag: "Text", key: "dbLabel" + k, global: true, ...at, point: { x: X(xLabel), y },
                   text: row.hidden ? "" : row.label, style: { fontSize: fs, fill: COLORS.label }, textAlignment: "centerMiddle" },
@@ -426,6 +502,7 @@ module.exports = {
         fastRow: predef.paramSpecs.enum({ auto: "On 1-minute charts", on: "On", off: "Off" }, "auto"),
         fastEmaFast: predef.paramSpecs.period(3),
         fastEmaSlow: predef.paramSpecs.period(13),
+        learnedRow: predef.paramSpecs.enum({ auto: "On 1-minute charts, once the lab has fitted it", on: "On", off: "Off" }, "auto"),
         showBars: predef.paramSpecs.bool(true),
         showEmas: predef.paramSpecs.bool(false),
         fontSize: predef.paramSpecs.number(13, 1, 8),

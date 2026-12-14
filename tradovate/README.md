@@ -438,6 +438,7 @@ A box in a corner of the chart with one row for the EMA cross and one for the MA
 | **Potentially short (weak)**, grey | A warning calling the way the RTH VWAP has already moved over the last 15 minutes: a Potentially short while VWAP is falling, a Potentially long (weak) while it rises. Both were measured as the weaker kind; see below |
 | **Warming up** | Not enough bars yet |
 | **Fast EMA 3/13** row (1-minute charts) | Only its warning: **Potentially short** / **Potentially long** when the EMA 3 to EMA 13 gap moves its side's way by less than it did on the bar before, otherwise **No warning**. See "The fast row" below |
+| **Learned** row (1-minute charts, once you have taught it) | What a model fitted to your own labels reads: **Long**, **Potentially short**, **Short**, **Potentially long** or **Neutral**. See "The Learned row" below |
 
 - **The count** (`12 bars`) is how many bars the row has been on its side, the cross bar included, and the forming bar too when it updates live. A warning does not reset it, since the lines have not crossed.
 - **A cross needs the lines to swap sides.** Lines exactly equal keep the side they had, and a histogram bar the same size as the one before is not a warning.
@@ -466,6 +467,14 @@ A box in a corner of the chart with one row for the EMA cross and one for the MA
   - Its warnings matched the research's, bar for bar, on all 2,641,986 1-minute MNQ bars of 2019-2026.
   - `fastRow` = `auto` shows it on 1-minute charts, `on` everywhere (untested off 1-minute), `off` never.
   - A chart that saved the box before these settings existed reads them as the defaults (3/13, `auto`, `adaptive`). A chart that saved `vwapSlope` as `off` or `mark` keeps that choice: set it to "Adaptive" in the indicator's settings.
+- **The Learned row: the box read the way you would read it.** In the backtesting project's chart, the ✎ **Label** tool drags across a stretch of time and asks what the whole box should read there. **Recalculate** fits a model to every label so far and writes it into this file, between the `<learned-model>` markers. Re-import the file into Tradovate and the row appears.
+  - The model is a multinomial logistic regression on 20 readings, each in ATRs: the 1-minute EMA 12/26 and 3/13 gaps and how they moved, the MACD histogram and its 1- and 3-bar changes, price against the EMA 13 and 26, the same on the last closed 5-minute bar, price against the RTH VWAP and VWAP's 15-minute slope, the last 5, 15 and 30 minutes' moves, and the 30-bar efficiency ratio. Its probabilities are averaged over the last 1, 3 or 5 bars, whichever predicted held-out labels best.
+  - It reads only bars that have happened, so it is what a live box could have shown, even when you label with hindsight.
+  - Each recalculation reports how often it matches the labels it was fitted to, and how often it matches labels held out of the fit. Trust the second. When the first is far higher, it is memorising your labels, not learning your read; label more stretches, on other days.
+  - It matches the lab's model bar for bar: on 296,175 1-minute MNQ bars of 2026, and on every bar of the lab's tests.
+  - Its EMAs and ATRs are seeded on the first bar, as the lab's are, so they can differ from Tradovate's own lines for the first few hundred bars. Load at least two days of 1-minute bars. It reads `Warming up` for its first 30 bars.
+  - `learnedRow` = `auto` shows it on 1-minute charts once the file carries a model, `on` everywhere (its readings are 1-minute ones), `off` never.
+  - It is your read, made consistent. It is not tested as a predictor, and the box's other readings predicted nothing on their own.
 - **On a 5-minute chart, a warning means the trend is still on.** Over 17 years the 5-minute EMA and MACD warnings called the wrong way: after a "Potentially short" on the long side, price kept rising more often than chance. Measured in the same 18-point race: MNQ 2019-2025 -1.4 (EMA) and -1.1 (MACD) points of win rate; NQ 2010-2018 -1.7 and -1.4; ES 2010-2026, data nobody had tested, -2.2 and -1.6, worse than all 100 random markets. Wrong way in 15 of 17 years, but close to zero since 2023. Read a 5-minute warning as the trend pausing, not turning.
 - **Live, by default.** The box reads the forming bar, so it moves with each tick as Tradovate's EMA and MACD lines do, on any timeframe. A row can change and change back while a bar forms. Once the bar closes, it reads what the at-close box reads for that bar. Its top line says `live`.
 - **At bar close** (`updates`) reads the bar that last finished instead, so the box changes once a bar and never flickers. Its top line says `at bar close`.
@@ -489,6 +498,7 @@ A box in a corner of the chart with one row for the EMA cross and one for the MA
 | `vwapSlope` | adaptive | `adaptive` marks "(weak)" the side of VWAP's slope whose warnings lost over the last 60 sessions (1-minute charts; elsewhere it reads as off). `mark` greys the warnings calling the way the RTH VWAP moved over the last 15 minutes, `hide` shows the row's plain side instead of them, `off` shows every warning plainly |
 | `fastRow` | auto | The fast EMA row: `auto` on 1-minute charts, `on`, or `off` |
 | `fastEmaFast`, `fastEmaSlow` | 3, 13 | The fast row's two lengths, warning when momentum slows. 3 and 13 are the tested ones |
+| `learnedRow` | auto | The Learned row: `auto` on 1-minute charts once a model has been fitted, `on`, or `off` |
 | `showBars` | on | The count column |
 | `showEmas` | off | Draw the two EMAs the EMA row reads |
 | `fontSize` | 13 | Text size |
