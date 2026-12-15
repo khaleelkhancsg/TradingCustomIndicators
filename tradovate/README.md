@@ -440,6 +440,8 @@ The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute
 
 **The VWAP skip** (`vwapSkip`: on for the $1,250 bot preset, off for the others, or set it on or off for any preset). A breakout whose last closed 1-minute bar is already more than 7.3 one-minute ATRs (ATR 14) past the RTH VWAP (from 08:30 CT) on its own side is stretched, and no order is placed; the signal still closes an opposite trade, as any refused signal does. It reads 1-minute bars, so it acts only on a 1-minute chart, and only in RTH. The research (backtesting project, `research/donchian_ema_support.mjs` and `donchian_vwapdist_control.mjs`, 2026-12-15) chose this reading after looking at 2026, it made the two `donchian_shipped` presets worse, and it failed on NQ 2010-2018. Treat it as a forward test.
 
+**Round 100 lines** (`showRound100`, on by default): grey dashed lines at the round 100 at or below price and the one above it, moving with price. Only two, so the price scale stays tight; each level keeps its own line.
+
 **The tags** (`showTags`, on by default; every preset). A grey line under each placed signal, for your own judgement. They are **display only**: no order changes because of them.
 
 | Tag | Means | Why it is there |

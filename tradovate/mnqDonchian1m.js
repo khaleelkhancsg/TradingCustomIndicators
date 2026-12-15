@@ -51,6 +51,7 @@
  *
  * WHAT IS DRAWN (on the 1-minute candle where the 2-minute bar closed)
  *   thin green/red lines   the Donchian channel the forming 2-minute bar is judged against
+ *   grey dashed lines      the round 100 at or below price and the one above it (showRound100)
  *   grey dotted lines      last week's high and low (25K best: the no-chase lines)
  *   ▲ BUY n / ▼ SELL n     a signal and what it places: a stop-entry (50K, $1,250 bot) or a market order at the next
  *                          open (25K best). ▲ 10m trend down / ▲ stretched 8.1 ATR past VWAP: refused by a gate.
@@ -537,6 +538,18 @@ class mnqDonchian1m {
     if (P.showChannel !== false && L2 && Number.isFinite(L2.ndh)) { out.dcHigh = L2.ndh; out.dcLow = L2.ndl; }
     if (P.showWeek !== false && K.weekGate && Number.isFinite(pH)) { out.weekHigh = pH; out.weekLow = pL; }
     if (P.showTrend !== false && K.rescueMin > 0 && L2 && L2.B.settled) { out.trendFast = L2.B.tF; out.trendSlow = L2.B.tS; }
+    // the round 100s either side of price: the one at or below this bar's close and the one above, dashed (two only, so the
+    // price scale stays tight). Each level keeps its own plot (by its hundred, odd or even), so a line never jumps to
+    // another level; where a plot moves on to a new level it skips a bar.
+    M.r100 = prev && prev.r100 ? prev.r100.slice() : [NaN, NaN];
+    if (P.showRound100 !== false) {
+      const base = Math.floor(c / 100) * 100;
+      for (let j = 0; j <= 1; j++) {
+        const lv = base + 100 * j, slot = ((Math.round(lv / 100) % 2) + 2) % 2, was = prev && prev.r100 ? prev.r100[slot] : NaN;
+        M.r100[slot] = lv;
+        if (was === lv) out["round" + slot] = lv;
+      }
+    }
     if (L2) {
       const S = L2.S, put = (set, key, v) => { out[key + SETS[set]] = v; };
       if (L2.pre && !L2.pre.market) { const set = S.armCount % NSETS; put(set, "trig", L2.pre.px); put(set, "stop", L2.pre.sl); put(set, "target", L2.pre.tp); }
@@ -620,6 +633,7 @@ module.exports = {
     showSkipped: predef.paramSpecs.bool(true),
     showLineLabels: predef.paramSpecs.bool(true),
     showTags: predef.paramSpecs.bool(true),
+    showRound100: predef.paramSpecs.bool(true),
     barTimeIsClose: predef.paramSpecs.bool(false),
   },
   inputType: meta.InputType.BARS,
@@ -628,6 +642,7 @@ module.exports = {
     dcHigh: { title: "Donchian high" }, dcLow: { title: "Donchian low" },
     weekHigh: { title: "Last week's high" }, weekLow: { title: "Last week's low" },
     trendFast: { title: "Trend EMA 125" }, trendSlow: { title: "Trend EMA 500" },
+    round0: { title: "Round 100 (even)" }, round1: { title: "Round 100 (odd)" },
     trigA: { title: "Stop-entry" }, stopA: { title: "Stop" }, targetA: { title: "Target" },
     trigB: { title: "Stop-entry (2)" }, stopB: { title: "Stop (2)" }, targetB: { title: "Target (2)" },
     trigC: { title: "Stop-entry (3)" }, stopC: { title: "Stop (3)" }, targetC: { title: "Target (3)" },
@@ -637,6 +652,7 @@ module.exports = {
     dark: {
       dcHigh: { color: "#3d7a5a" }, dcLow: { color: "#7a3d3d" }, weekHigh: { color: "#8a8f98" }, weekLow: { color: "#8a8f98" },
       trendFast: { color: "#4a6f99" }, trendSlow: { color: "#6f5a99" },
+      round0: { color: "#7d8590", lineStyle: 3 }, round1: { color: "#7d8590", lineStyle: 3 },
       trigA: { color: "#e0c341" }, stopA: { color: "#d1566e" }, targetA: { color: "#26a65b" },
       trigB: { color: "#e0c341" }, stopB: { color: "#d1566e" }, targetB: { color: "#26a65b" },
       trigC: { color: "#e0c341" }, stopC: { color: "#d1566e" }, targetC: { color: "#26a65b" },
