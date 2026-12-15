@@ -69,6 +69,12 @@
  *   ● BOUGHT n @ price     the fill. TP / SL / TIME / FLIP / FLAT with the trade's dollars ($0.75 a side, no slippage)
  *   DAY DONE               the day stopped: profit block, breaker, losers, or the day limit
  *
+ * WHERE LABELS GO (2026-12-15): a signal's lines start just right of its candle and run right, below a buy's low /
+ * above a sell's high, spaced in pixels so they stay apart and off the candles at any zoom; the stop / target labels sit to
+ * the left. A bar that also closed a trade starts its signal lines beyond that exit's label. A run of re-armed signals the
+ * same way labels its order once (the lines show the levels), and grey labels (refusals) thin out to one per side in any
+ * 5 two-minute bars. On 21 day / preset pairs of 2025-26 the mock's overlap count fell from 208 to 103.
+ *
  * The day rules are modelled from this indicator's own trades: it assumes the account trades nothing else.
  * Verified in Node against the backtesting lab's engine, trade for trade, on 1- and 2-minute bars -- tradovate/
  * verify_1m.mjs in the backtesting project.
@@ -594,6 +600,13 @@ class mnqDonchian1m {
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: align || "centerMiddle" });
     const textAt = (key, xv, xi, y, str, fill, align, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, text: str, point: { x: xv, y: du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: align || "centerMiddle" });
+    // A signal's labels: starting just right of its candle and running right, into the room a breakout moves away from,
+    // `dy` pixels below a buy's low (above a sell's high). Pixels, not points, so the lines keep apart at any zoom and stay
+    // clear of the candle; the stop / target labels sit on the other side, to the left.
+    const block = (key, xi, y, dy, str, fill, size, bold) => items.push({
+      tag: "Text", key: key + "_" + xi, text: str,
+      point: { x: xAt(xi, 8), y: op && px ? op(du(y), dy > 0 ? "+" : "-", px(Math.abs(dy))) : du(y) },
+      style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     if (idx >= 20 && tfChart !== 60000 && tfChart !== 120000) {
       if (idx === 20 || ctOf(ms) === K.startCt) text("tf", idx, h, "mnqDonchian1m needs a 1- or 2-MINUTE chart", COL.gold, "centerMiddle", 13, true);
       if (items.length) out.graphics = { items };
@@ -633,16 +646,21 @@ class mnqDonchian1m {
     if (P.showMarkers !== false) {
       const labels = P.showLineLabels !== false, why = P.showWhy !== false;
       for (const r of closes) {
-        const { B, S, ev, pre, prevB, x } = r, off = Math.max(B.atr * 0.35, K.tick * 4);
+        const { B, S, ev, pre, prevB, x, k: k2 } = r;
+        // grey labels thin out: one per side in any 5 two-minute bars, so a run of refusals reads once
+        const greyNear = (side) => { for (let j = k2 - 1; j >= Math.max(0, k2 - 5); j--) { const q = this.b2[j]; if (q && q.labSide === side) return true; } return false; };
         if (B.sig !== 0 && !B.gateOk && !blockedOf(S, K)) {
           // refused by a gate: no order, but it still exits and cancels
           const long = B.sig === 1, closes2 = S.pos === -B.sig;
           const why = !B.weekOk ? (long ? "past week high" : "past week low") : !B.htfOk ? K.emaTf + "m trend " + (B.htf === 1 ? "up" : B.htf === -1 ? "down" : "flat")
             : "stretched " + down(B.vwapDist, 1) + " ATR past VWAP";
-          if (P.showSkipped !== false || closes2) text("s", x, long ? B.l - off : B.h + off, (long ? "▲ " : "▼ ") + why + (closes2 ? " · closes trade" : ""), COL.grey, "centerMiddle", 11, false);
+          if (closes2 || (P.showSkipped !== false && !greyNear(B.sig))) { block("s", x, long ? B.l : B.h, long ? 14 : -14, (long ? "▲ " : "▼ ") + why + (closes2 ? " · closes trade" : ""), COL.grey, 11, false); B.labSide = B.sig; }
         } else if (B.sig !== 0 && (pre || !blockedOf(S, K))) {
           const long = B.sig === 1, mark = B.rescued ? (long ? "△" : "▽") : (long ? "▲" : "▼");
-          const col = long ? COL.up : COL.dn, y = long ? B.l - off : B.h + off;
+          const col = long ? COL.up : COL.dn, y = long ? B.l : B.h, sg = long ? 1 : -1;
+          // on a bar that also closed a trade, start beyond that exit's label (and its DAY DONE line)
+          const y0 = ev.exit ? (ev.dayDone ? 42 : 28) : 14;
+          B.labSide = B.sig;
           let str = mark;
           if (pre) {
             const q = [];
@@ -653,20 +671,21 @@ class mnqDonchian1m {
             str = mark + " " + (long ? "BUY " : "SELL ") + pre.lots + (q.length ? " · " + q.join(" · ") : "");
           } else if (S.pos === -B.sig) str = mark + " · closes trade";
           else if (S.pos !== B.sig) str = mark + " · too late";
-          text("s", x, y, str, col, "centerMiddle", 13, true);
-          if (pre && why && !(prevB && prevB.sig === B.sig)) text("w", x, y, readings(B), col, "centerMiddle", 10, false, long ? 15 : -15);
+          block("s", x, y, y0 * sg, str, col, 13, true);
+          const showWhy2 = pre && why && !(prevB && prevB.sig === B.sig);
+          if (showWhy2) block("w", x, y, (y0 + 14) * sg, readings(B), col, 10, false);
           if (pre && P.showTags !== false && B.tags && B.tags.length && !(prevB && prevB.sig === B.sig)) {
             // + adds confidence, - takes it away, no sign = no lean; the net decides the colour
             const line = B.tags.map((g) => (g.s > 0 ? "+ " : g.s < 0 ? "- " : "") + g.t).join(" · ") + "  = " + (B.tagNet > 0 ? "+" : "") + B.tagNet;
-            text("g", x, y, line, B.tagNet > 0 ? COL.up : B.tagNet < 0 ? COL.dn : COL.week, "centerMiddle", 10, B.tagNet !== 0, long ? (why ? 28 : 15) : why ? -28 : -15);
+            block("g", x, y, (y0 + (showWhy2 ? 27 : 14)) * sg, line, B.tagNet > 0 ? COL.up : B.tagNet < 0 ? COL.dn : COL.week, 10, B.tagNet !== 0);
           }
-          if (pre && labels) {
+          if (pre && labels && !(prevB && prevB.sig === B.sig && S.armDir === B.sig)) {
             if (!pre.market) textAt("lt", xAt(x, -6), x, pre.px, (long ? "BUY STOP " : "SELL STOP ") + pre.px.toFixed(2), COL.gold, "rightMiddle", 10);
             textAt("ls", xAt(x, -6), x, pre.sl, "SL " + (pre.market ? "~" : "") + pre.sl.toFixed(2) + (pre.capped ? " · day limit" : ""), COL.dn, "rightMiddle", 10);
             textAt("lp", xAt(x, -6), x, pre.tp, "TP " + (pre.market ? "~" : "") + pre.tp.toFixed(2), COL.up, "rightMiddle", 10);
           }
-        } else if (B.sig === 0 && B.side !== 0 && B.inWin && P.showSkipped !== false && S.pos !== B.side && !blockedOf(S, K) && !(prevB && prevB.side === B.side)) {
-          text("r", x, B.side === 1 ? B.l - off : B.h + off, refusal(B, K), COL.grey, "centerMiddle", 9, false);
+        } else if (B.sig === 0 && B.side !== 0 && B.inWin && P.showSkipped !== false && S.pos !== B.side && !blockedOf(S, K) && !(prevB && prevB.side === B.side) && !greyNear(1) && !greyNear(-1)) {
+          block("r", x, B.side === 1 ? B.l : B.h, B.side === 1 ? 12 : -12, refusal(B, K), COL.grey, 9, false); B.labSide = B.side;
         }
         if (ev.fill) {
           const f = ev.fill;
@@ -683,7 +702,8 @@ class mnqDonchian1m {
           const ex = e.early && e.at !== undefined ? e.at : x;
           textAt("x", xAt(ex, 8), ex, e.px, name + " " + usd(e.pnl) + (e.capped ? " · day limit" : ""), fill, "leftMiddle", 11, true);
         }
-        if (ev.dayDone) textAt("dd", xAt(x, 8), x, (ev.exit ? ev.exit.px : B.c) - (B.atr || 1) * 0.6 * (S.dir || 1), "DAY DONE " + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + ")", COL.day, "leftMiddle", 10, true);
+        // DAY DONE: one line beyond the exit's label, on the side away from price (above an exit above the close, below one under it)
+        if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, ey >= B.c ? -14 : 14, "DAY DONE " + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + ")", COL.day, 10, true); }
         if (ev.expire) textAt("e", xAt(x, 6), x, ev.expire.px, ev.expire.why, COL.grey, "leftMiddle", 9);
       }
       if (items.length) out.graphics = { items };
