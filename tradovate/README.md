@@ -410,7 +410,7 @@ Left to you, because Cammy judges them by eye:
 - **Not verified inside Tradovate.** The panel's pixel position (below the platform's legend line), the histogram widths and the label alignment are written from Tradovate's API docs. If the panel sits badly, turn off `showPanel`; the lines and labels still draw.
 - **Backtested separately, with no edge found.** My separate backtesting project trades these same levels as its `cammy_value_levels` strategy (none of 2.1 million readings differs), with each of Cammy's calls as a setting. On MNQ in 2026, and forward from July 15 to October 30, it did no better than on placebo markets: random paths where no level can mean anything. Its 60% win rate came from how a backtest reads the bar a limit order fills on. At Cammy's risk it passed no 30-day evaluation; sized up five times it passed about as many as the placebo markets did. None of this changes what the indicator draws.
 
-## `mnqDonchian1m.js` — MNQ Donchian on a 1-minute chart (50K shipped / 25K best)
+## `mnqDonchian1m.js` — MNQ Donchian on a 1-minute chart (50K shipped / 25K best / $1,250 bot + VWAP skip)
 
 The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute chart. On a 1-minute chart it builds the 2-minute bars itself, clock-aligned (:00-:02, :02-:04, ...), from the chart's own bars; on a 2-minute chart it reads them directly. Either way the trades are the same.
 
@@ -428,15 +428,17 @@ The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute
 
 ### The presets
 
-| | 50K shipped | 25K best |
-|---|---|---|
-| Book | The 50K bot as the lab runs it (`donchian_shipped`, $3,000 eval) | The 60% loop's best 25K setting (`donchian_eff_rth` + the loop's changes) |
-| Signal | 2-min close outside the previous 30 bars, ADX >= 25, efficiency >= 0.5, or the slow-trend rescue | The same, no rescue, and only if the close is under last week's high (longs) / over last week's low (shorts) |
-| Entry | Stop-entry 0.15 ATR beyond the signal close, 10 bars | At market on the next 2-minute bar's open |
-| Bracket | Stop 5 ATR (nearer if the day would pass -$1,000), target 1.75 ATR | Stop 5 ATR, target 1.25 ATR from the entry; out after 80 minutes without +1 ATR |
-| Size | 8 lots | 1 lot, 2 after a winning trade |
-| Day | Done at -$500, +$750 or -$1,000 (the stop set no further than the day limit) | Done after 2 losers, at +$200 a lot, or at -$600 (the stop set no further than the day limit, as the platform enforces it live) |
-| Held-back months (Jul 15 - Sep 30 2026 starts, 90-day pass) | **56.4%** (coin-flip twin 26.4%) | 35.9% (twin 23.2%). It led the selection months at 65.2%, but that counted the $600 on closed trades only; enforced live, its worst selection period is 53.3% |
+| | 50K shipped | 25K best | 25K $1,250 bot + VWAP skip |
+|---|---|---|---|
+| Book | The 50K bot as the lab runs it (`donchian_shipped`, $3,000 eval) | The 60% loop's best 25K setting (`donchian_eff_rth` + the loop's changes) | The $1,250 bot whole (`donchian_1250`, = `mnqDonchian1250.js`) plus the VWAP skip |
+| Signal | 2-min close outside the previous 30 bars, ADX >= 25, efficiency >= 0.5, or the slow-trend rescue | The same, no rescue, and only if the close is under last week's high (longs) / over last week's low (shorts) | The 50K signal, only with the 10-minute EMA 9/21, and **not when the signal's last closed 1-minute bar is more than 7.3 one-minute ATRs past the RTH VWAP on the breakout's side** |
+| Entry | Stop-entry 0.15 ATR beyond the signal close, 10 bars | At market on the next 2-minute bar's open | Stop-entry, as the 50K |
+| Bracket | Stop 5 ATR (nearer if the day would pass -$1,000), target 1.75 ATR | Stop 5 ATR, target 1.25 ATR from the entry; out after 80 minutes without +1 ATR | Stop 5 ATR (nearer if the day would pass -$600), target 1.75 ATR; out after 40 minutes without +1 ATR |
+| Size | 8 lots | 1 lot, 2 after a winning trade | 4 lots, 2 once the day has used 0.9 of its 10-session average range |
+| Day | Done at -$500, +$750 or -$1,000 (the stop set no further than the day limit) | Done after 2 losers, at +$200 a lot, or at -$600 (the stop set no further than the day limit, as the platform enforces it live) | Done at -$300, +$250 or -$600 |
+| Held-back months (Jul 15 - Sep 30 2026 starts, 90-day pass) | **56.4%** (coin-flip twin 26.4%) | 35.9% (twin 23.2%). It led the selection months at 65.2%, but that counted the $600 on closed trades only; enforced live, its worst selection period is 53.3% | **71.8%** (without the skip 43.6%; skipping as many signals at random 49.3%). 2025 67.9% (the 7.3 was fitted there), 2026 66.7%. A lead, not a result: see below |
+
+**The VWAP skip** (`vwapSkip`: on for the $1,250 bot preset, off for the others, or set it on or off for any preset). A breakout whose last closed 1-minute bar is already more than 7.3 one-minute ATRs (ATR 14) past the RTH VWAP (from 08:30 CT) on its own side is stretched, and no order is placed; the signal still closes an opposite trade, as any refused signal does. It reads 1-minute bars, so it acts only on a 1-minute chart, and only in RTH. The research (backtesting project, `research/donchian_ema_support.mjs` and `donchian_vwapdist_control.mjs`, 2026-12-15) chose this reading after looking at 2026, it made the two `donchian_shipped` presets worse, and it failed on NQ 2010-2018. Treat it as a forward test.
 
 ### Updates: at bar close, or live
 
@@ -444,7 +446,8 @@ The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute
 
 ### Notes
 
-- **What it trades is the lab's engine, trade for trade:** every 2026 trade of both presets on 1-minute bars (241 and 372) to the cent, the same trades on 2-minute bars, and the same again with half-built bars re-mapped before each final call -- `tradovate/verify_1m.mjs` in the backtesting project.
+- **`contracts`** is 0 by default: each preset's own size. Set it to trade another size (the $1,250 bot's late size follows at half).
+- **What it trades is the lab's engine, trade for trade:** every 2026 trade on 1-minute bars to the cent (50K 241, 25K best 365, the $1,250 bot 195 without the skip and 130 with it), the same trades on 2-minute bars, and the same again with half-built bars re-mapped before each final call -- `tradovate/verify_1m.mjs` in the backtesting project.
 - **The day rules are modelled from this indicator's own trades.** It assumes the account trades nothing else.
 - **The 25K profit block is +$200 a lot:** the setting was tested at a fixed 2 lots with a +$400 block, and the pressing sizes applied after.
 - **Not verified inside Tradovate.** Pixel positions and fonts come from Tradovate's API docs.
