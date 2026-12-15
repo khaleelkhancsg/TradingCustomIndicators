@@ -440,6 +440,17 @@ The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute
 
 **The VWAP skip** (`vwapSkip`: on for the $1,250 bot preset, off for the others, or set it on or off for any preset). A breakout whose last closed 1-minute bar is already more than 7.3 one-minute ATRs (ATR 14) past the RTH VWAP (from 08:30 CT) on its own side is stretched, and no order is placed; the signal still closes an opposite trade, as any refused signal does. It reads 1-minute bars, so it acts only on a 1-minute chart, and only in RTH. The research (backtesting project, `research/donchian_ema_support.mjs` and `donchian_vwapdist_control.mjs`, 2026-12-15) chose this reading after looking at 2026, it made the two `donchian_shipped` presets worse, and it failed on NQ 2010-2018. Treat it as a forward test.
 
+**The tags** (`showTags`, on by default; every preset). A grey line under each placed signal, for your own judgement. They are **display only**: no order changes because of them.
+
+| Tag | Means | Why it is there |
+|---|---|---|
+| `cleared 29,700` | A round 100 lies within 0.5 ATR behind the signal: the breakout just went through it | Breakouts that had just cleared a round 100 did better in 2019-24, 2025 and 2026 on two of the three books |
+| `into 29,800` | The next round 100 lies before the target | Those did worse in 2025-26 on all three books, but not in 2019-24 |
+| `outside value` / `inside value` / `outside value, against` | Where the signal sits against the day's developing RTH volume profile's value area (70%, from 08:30 CT) | Breakouts already outside value their way did better than ones from inside it in all six book-years, not significant |
+| `broke a refusal` | A pin bar (one wick at least the body, the other at most half of it) pointed AGAINST the breakout in the five 2-minute bars before it | Those breakouts did better for the two shipped books in 2025 and 2026; flat for the $1,250 bot |
+
+None of these passed the lab's tests on data it was not found on. The research is in the backtesting project: `research/donchian_levels.mjs`, `donchian_round100_check.mjs`, `donchian_absorption.mjs`, `pin_bars.mjs`. The value area needs volume, and round 100s are read on the chart's own prices.
+
 ### Updates: at bar close, or live
 
 `updates` = `close` (default) counts a 2-minute bar only once it has finished, so nothing drawn ever changes or disappears. `live` also counts the 2-minute bar whose second minute is still forming: a signal can appear and vanish within that minute. Every backtest decides on finished bars, and reading the forming bar was tested and added nothing.
@@ -447,7 +458,7 @@ The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute
 ### Notes
 
 - **`contracts`** is 0 by default: each preset's own size. Set it to trade another size (the $1,250 bot's late size follows at half).
-- **What it trades is the lab's engine, trade for trade:** every 2026 trade on 1-minute bars to the cent (50K 241, 25K best 365, the $1,250 bot 195 without the skip and 130 with it), the same trades on 2-minute bars, and the same again with half-built bars re-mapped before each final call -- `tradovate/verify_1m.mjs` in the backtesting project.
+- **What it trades is the lab's engine, trade for trade:** every 2026 trade on 1-minute bars to the cent (50K 241, 25K best 365, the $1,250 bot 195 without the skip and 130 with it), and every 2026 signal's tags equal the lab's own readings, the same trades on 2-minute bars, and the same again with half-built bars re-mapped before each final call -- `tradovate/verify_1m.mjs` in the backtesting project.
 - **The day rules are modelled from this indicator's own trades.** It assumes the account trades nothing else.
 - **The 25K profit block is +$200 a lot:** the setting was tested at a fixed 2 lots with a +$400 block, and the pressing sizes applied after.
 - **Not verified inside Tradovate.** Pixel positions and fonts come from Tradovate's API docs.

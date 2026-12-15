@@ -58,6 +58,10 @@
  *                          ▲ past week high: a breakout beyond last week's range, not taken (25K). A bare ▲:
  *                          already in that trade, or too late in the session
  *   gold / red / green     stop-entry, stop, target
+ *   cleared 29,700 · into 29,800 · outside value · broke a refusal   (showTags) readings beside a placed signal,
+ *                          DISPLAY ONLY: a round 100 just cleared / ahead before the target, where the signal sits
+ *                          against the day's developing RTH value area, and a pin bar against it in the 5 bars before.
+ *                          Each had a consistent lean in the lab's research and none is proven; they change no order.
  *   ● BOUGHT n @ price     the fill. TP / SL / TIME / FLIP / FLAT with the trade's dollars ($0.75 a side, no slippage)
  *   DAY DONE               the day stopped: profit block, breaker, losers, or the day limit
  *
@@ -343,6 +347,40 @@ function previewArm(S, B, K) {
   return armLevels(B, B.sig, K, day, lots);
 }
 
+// ── the tags beside a signal: display only, they never change an order ─────────────────────
+// Readings with a consistent lean in the backtesting lab's research, none proven (2026-12-15):
+//   round 100s       research/donchian_levels.mjs + donchian_round100_check.mjs: a breakout that had just cleared a round
+//                    100 (within 0.5 ATR behind) did better in 2019-24, 2025 and 2026 on two of the three books; one ahead
+//                    before the target did worse in 2025-26 only
+//   value area       research/donchian_absorption.mjs: a breakout from inside the day's developing RTH value area (70%)
+//                    did worse than one already outside it its way, in all six book-years, not significant
+//   broke a refusal  research/pin_bars.mjs: a pin bar (one wick >= the body, the other <= half of it) AGAINST the breakout
+//                    in the five 2-minute bars before it marked the better trades of the two shipped books in both years
+const pinOf = (o, h, l, c) => { const body = Math.max(Math.abs(c - o), 0.25), up = h - Math.max(o, c), dn = Math.min(o, c) - l;
+  return up >= body && dn <= 0.5 * up ? -1 : dn >= body && up <= 0.5 * dn ? 1 : 0; };
+function vpNew() { return { bins: {}, total: 0, lo: Infinity, hi: -Infinity }; }
+// a bar's volume spread evenly over its 1-point bins, as the lab's Profile.add
+function vpAdd(P, low, high, vol) {
+  if (!(vol > 0)) return;
+  const s = Math.floor(low), e = Math.floor(high), w = vol / (e - s + 1);
+  for (let k = s; k <= e; k++) P.bins[k] = (P.bins[k] || 0) + w;
+  P.total += vol; if (s < P.lo) P.lo = s; if (e > P.hi) P.hi = e;
+}
+// the value area as the lab's Profile.valueArea: out from the POC (lowest of a tie), always to the heavier neighbour (a tie
+// goes up), until frac of the volume is inside
+function vpValueArea(P, frac) {
+  let poc = P.lo, mx = -1;
+  for (let k = P.lo; k <= P.hi; k++) { const x = P.bins[k] || 0; if (x > mx) { mx = x; poc = k; } }
+  let lo = poc, hi = poc, acc = mx; const target = frac * P.total;
+  while (acc < target) {
+    const up = hi < P.hi ? P.bins[hi + 1] || 0 : -1, dn = lo > P.lo ? P.bins[lo - 1] || 0 : -1;
+    if (up < 0 && dn < 0) break;
+    if (up >= dn) { hi++; acc += up; } else { lo--; acc += dn; }
+  }
+  return { val: lo + 0.5, vah: hi + 0.5 };
+}
+const thou = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
 const down = (v, dp) => { const m = Math.pow(10, dp); return (Math.floor(v * m) / m).toFixed(dp); };
 function readings(B) { return ["ADX " + down(B.adx, 0), "eff " + down(B.eff, 2) + (B.rescued ? " + trend" : "")].join(" · "); }
 function refusal(B, K) {
@@ -356,7 +394,45 @@ const COL = { up: "#26a65b", dn: "#d1566e", gold: "#e0c341", time: "#e0893a", gr
 const num = (v, d) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
 
 class mnqDonchian1m {
-  init() { this.m = []; this.b2 = []; this.s2 = []; }
+  init() { this.m = []; this.b2 = []; this.s2 = []; this.vp = null; }
+
+  // the day's RTH volume profile from FINISHED 1-minute bars (a bar is added once the next one has arrived, so a re-called
+  // forming bar is never counted twice); a new session starts a new one
+  vpCatchUp(idx) {
+    if (idx === 0 || !this.vp) this.vp = { next: 0, sk: null, P: vpNew() };
+    while (this.vp.next < idx) {
+      const q = this.m[this.vp.next]; this.vp.next++;
+      if (!q) continue;
+      if (q.sk1 !== this.vp.sk) { this.vp.sk = q.sk1; this.vp.P = vpNew(); }
+      if (q.ct1 >= 510 && q.ct1 < 900) vpAdd(this.vp.P, q.l1, q.h1, q.v1);
+    }
+  }
+
+  // the tags for a signal on 2-minute bar k, whose last 1-minute bar is `gate`
+  tagsFor(k, B, gate, K) {
+    const d = B.sig, c = B.c, a = B.atr, tags = [];
+    if (a > 0) {
+      // the round 100 at or behind the close (the breakout's side) and the next one ahead
+      const behind = d > 0 ? Math.floor(c / 100) * 100 : Math.ceil(c / 100) * 100, nextR = behind + d * 100;
+      const back = d * (c - behind), fwd = d * (nextR - c);
+      if (back > 0 && back <= 0.5 * a) tags.push("cleared " + thou(behind));
+      if (fwd > 0 && fwd <= K.tpAtr * a) tags.push("into " + thou(nextR));
+    }
+    if (gate && gate.ct1 >= 510 && gate.ct1 < 900 && this.vp && this.vp.sk === gate.sk1) {
+      let P = this.vp.P;
+      if (gate.idx1 >= this.vp.next) { P = { bins: Object.assign({}, P.bins), total: P.total, lo: P.lo, hi: P.hi }; vpAdd(P, gate.l1, gate.h1, gate.v1); }
+      if (P.total > 0) {
+        const va = vpValueArea(P, 0.7), above = c > va.vah, below = c < va.val;
+        B.valueSide = !above && !below ? 1 : (d > 0 ? above : below) ? 0 : 2;
+        tags.push(B.valueSide === 1 ? "inside value" : B.valueSide === 0 ? "outside value" : "outside value, against");
+      }
+    }
+    let refused = false;
+    for (let j = Math.max(0, k - 5); j < k; j++) { const q = this.b2[j]; if (q && pinOf(q.o, q.h, q.l, q.c) === -d) refused = true; }
+    B.refused = refused;
+    if (refused) tags.push("broke a refusal");
+    return tags;
+  }
 
   // The settings: the preset, then the few a chart may change. A chart saved before a setting existed hands the
   // indicator nothing for it, so every setting falls back to the preset's.
@@ -392,6 +468,7 @@ class mnqDonchian1m {
     B.vwapOk = !(K.vwapSkip > 0) || !(B.vwapDist >= K.vwapSkip);
     B.gateOk = B.weekOk && B.htfOk && B.vwapOk;
     B.enter = B.sig !== 0 && B.gateOk;
+    B.tags = B.sig !== 0 ? this.tagsFor(k, B, gate, K) : null;
     this.b2[k] = B;
     if (k >= 256) { this.b2[k - 256] = undefined; this.s2[k - 256] = undefined; }
     const prevS = k > 0 && this.s2[k - 1] ? this.s2[k - 1] : FLAT0;
@@ -428,7 +505,8 @@ class mnqDonchian1m {
     const tr1 = prev ? Math.max(h - l, Math.abs(h - prev.c1), Math.abs(l - prev.c1)) : h - l;
     const atr1 = prev && Number.isFinite(prev.atr1) ? (2 / 15) * tr1 + (13 / 15) * prev.atr1 : tr1;
     const M = { ms, minGap, wkKey, wH, wL, pH, pL, agg: prev ? prev.agg : null, k: prev ? prev.k : 0, last: prev ? prev.last : null,
-                sk1, vS, vPV, vw1, atr1: tfChart === 60000 ? atr1 : NaN, c1: c };
+                sk1, vS, vPV, vw1, atr1: tfChart === 60000 ? atr1 : NaN, c1: c, ct1, l1: l, h1: h, v1: v, idx1: idx };
+    this.vpCatchUp(idx);
     const closes = [];
     const bucket = Math.floor(ms / K.tfMs);
     // a 2-minute bar left open by the bar before (its second minute was forming, or missing): it is finished now
@@ -491,6 +569,7 @@ class mnqDonchian1m {
           else if (S.pos !== B.sig) str = mark + " · too late";
           text("s", x, y, str, col, "centerMiddle", 13, true);
           if (pre && why && !(prevB && prevB.sig === B.sig)) text("w", x, y, readings(B), col, "centerMiddle", 10, false, long ? 15 : -15);
+          if (pre && P.showTags !== false && B.tags && B.tags.length && !(prevB && prevB.sig === B.sig)) text("g", x, y, B.tags.join(" · "), COL.week, "centerMiddle", 10, false, long ? (why ? 28 : 15) : why ? -28 : -15);
           if (pre && labels) {
             if (!pre.market) textAt("lt", xAt(x, -6), x, pre.px, (long ? "BUY STOP " : "SELL STOP ") + pre.px.toFixed(2), COL.gold, "rightMiddle", 10);
             textAt("ls", xAt(x, -6), x, pre.sl, "SL " + (pre.market ? "~" : "") + pre.sl.toFixed(2) + (pre.capped ? " · day limit" : ""), COL.dn, "rightMiddle", 10);
@@ -540,6 +619,7 @@ module.exports = {
     showWhy: predef.paramSpecs.bool(true),
     showSkipped: predef.paramSpecs.bool(true),
     showLineLabels: predef.paramSpecs.bool(true),
+    showTags: predef.paramSpecs.bool(true),
     barTimeIsClose: predef.paramSpecs.bool(false),
   },
   inputType: meta.InputType.BARS,
