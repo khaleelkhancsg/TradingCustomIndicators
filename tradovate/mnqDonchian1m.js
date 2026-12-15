@@ -20,9 +20,12 @@
  *                  open; target 1.25 ATR, stop 5 ATR from that open; out at the next open if it has not been
  *                  1 ATR in profit 40 bars (80 minutes) after entry; flat from 15:06. Size: 1 lot, 2 after a
  *                  winning trade, back to 1 after a loser. Day: stop for the day after 2 losing trades, at
- *                  +$200 a lot (the +$400 profit block the setting was tested with at 2 lots) or at -$600.
- *                  Picked as best on 2025 - Jul 14 2026 (worst period 65.2% of combines passed); on the
- *                  held-back months it passed 35.9% (its coin-flip twin 23.2%): it did NOT hold up.
+ *                  +$200 a lot (the +$400 profit block the setting was tested with at 2 lots), or at -$600,
+ *                  which the platform enforces LIVE: the stop is set no further than where the day would reach
+ *                  -$600, and a loss that would pass it once commission is counted is booked at -$600.
+ *                  Picked as best on 2025 - Jul 14 2026 with the $600 counted on closed trades only (worst period
+ *                  65.2% of combines passed); with it enforced live, as here, its worst period is 53.3%. On the
+ *                  held-back months it passed 35.9% either way (its coin-flip twin 23.2%): it did NOT hold up.
  *
  * Both are 2-minute books: every reading, order and exit is decided on finished 2-minute bars, as the lab and the
  * bots do. On a 1-minute chart the 2-minute bars are built here, clock-aligned (:00-:02, :02-:04, ... ), from the
@@ -72,7 +75,7 @@ const PRESETS = {
                 weekGate: false, press: null },
   best25k:    { ...COMMON, name: "25K best", entry: "market", rescueMin: 0, flattenCt: 905, noEntryCt: 895,
                 slAtr: 5, tpAtr: 1.25, contracts: 2, timeExitBars: 40,
-                dayLossLimit: 600, capStop: false, breaker: 0, profitBlock: 0, blockPerLot: 200, maxLosses: 2,
+                dayLossLimit: 600, capStop: true, breaker: 0, profitBlock: 0, blockPerLot: 200, maxLosses: 2,
                 weekGate: true, press: { L0: 1, step: 1 } },
 };
 
@@ -246,11 +249,20 @@ function stepOrders(S0, B, prevB, i, K) {
       S.pos = s2; S.dir = s2; S.fill = ref; S.lots = lots; S.entBar = i; S.entAtr = a; S.mx = ref; S.mn = ref;
       S.mkt = true; S.limFill = false; S.capped = false; S.posSet = S.armCount % NSETS; S.armCount = S.armCount + 1;
       S.sl = K.research ? ref - s2 * slD : roundTick(ref - s2 * slD, K); S.tp = K.research ? ref + s2 * tpD : roundTick(ref + s2 * tpD, K);
+      // the day limit as the platform enforces it: the stop no further than where the day would reach it (from the real
+      // fill, slippage included, as the engine measures it); on real ticks, rounded toward the entry
+      if (K.capStop && K.dayLossLimit > 0) {
+        const avg = K.research ? ref + s2 * K.slip : ref, room = K.dayLossLimit + S.dayReal;
+        let lossPx = avg - s2 * (room / (K.pointValue * lots));
+        if (!K.research) lossPx = s2 === 1 ? Math.ceil(lossPx / K.tick - 1e-9) * K.tick : Math.floor(lossPx / K.tick + 1e-9) * K.tick;
+        if (s2 === 1 ? lossPx > S.sl : lossPx < S.sl) { S.sl = lossPx; S.capped = true; }
+      }
       ev.fill = { dir: s2, px: ref, limit: false, lots, market: true };
       ev.seq.push({ t: "fill", dir: s2, lots });
       // the entry bar's whole range came after a fill at its open: the stop first, then the target
-      if (s2 === 1) { if (B.l <= S.sl) book(S.sl, "SL"); else if (B.h >= S.tp) book(S.tp, "TP"); }
-      else { if (B.h >= S.sl) book(S.sl, "SL"); else if (B.l <= S.tp) book(S.tp, "TP"); }
+      const cut = K.research && S.capped ? -K.dayLossLimit - S.dayReal : undefined;
+      if (s2 === 1) { if (B.l <= S.sl) book(S.sl, "SL", cut); else if (B.h >= S.tp) book(S.tp, "TP"); }
+      else { if (B.h >= S.sl) book(S.sl, "SL", cut); else if (B.l <= S.tp) book(S.tp, "TP"); }
       return { S, ev };
     }
     let L = null;

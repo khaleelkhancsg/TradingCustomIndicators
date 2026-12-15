@@ -435,8 +435,8 @@ The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute
 | Entry | Stop-entry 0.15 ATR beyond the signal close, 10 bars | At market on the next 2-minute bar's open |
 | Bracket | Stop 5 ATR (nearer if the day would pass -$1,000), target 1.75 ATR | Stop 5 ATR, target 1.25 ATR from the entry; out after 80 minutes without +1 ATR |
 | Size | 8 lots | 1 lot, 2 after a winning trade |
-| Day | Done at -$500, +$750 or -$1,000 | Done after 2 losers, at +$200 a lot, or at -$600 |
-| Held-back months (Jul 15 - Sep 30 2026 starts, 90-day pass) | **56.4%** (coin-flip twin 26.4%) | 35.9% (twin 23.2%); it led the selection months at 65.2% but did not hold up |
+| Day | Done at -$500, +$750 or -$1,000 (the stop set no further than the day limit) | Done after 2 losers, at +$200 a lot, or at -$600 (the stop set no further than the day limit, as the platform enforces it live) |
+| Held-back months (Jul 15 - Sep 30 2026 starts, 90-day pass) | **56.4%** (coin-flip twin 26.4%) | 35.9% (twin 23.2%). It led the selection months at 65.2%, but that counted the $600 on closed trades only; enforced live, its worst selection period is 53.3% |
 
 ### Updates: at bar close, or live
 
