@@ -410,6 +410,45 @@ Left to you, because Cammy judges them by eye:
 - **Not verified inside Tradovate.** The panel's pixel position (below the platform's legend line), the histogram widths and the label alignment are written from Tradovate's API docs. If the panel sits badly, turn off `showPanel`; the lines and labels still draw.
 - **Backtested separately, with no edge found.** My separate backtesting project trades these same levels as its `cammy_value_levels` strategy (none of 2.1 million readings differs), with each of Cammy's calls as a setting. On MNQ in 2026, and forward from July 15 to October 30, it did no better than on placebo markets: random paths where no level can mean anything. Its 60% win rate came from how a backtest reads the bar a limit order fills on. At Cammy's risk it passed no 30-day evaluation; sized up five times it passed about as many as the placebo markets did. None of this changes what the indicator draws.
 
+## `mnqDonchian1m.js` — MNQ Donchian on a 1-minute chart (50K shipped / 25K best)
+
+The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute chart. On a 1-minute chart it builds the 2-minute bars itself, clock-aligned (:00-:02, :02-:04, ...), from the chart's own bars; on a 2-minute chart it reads them directly. Either way the trades are the same.
+
+### Install
+
+1. In Tradovate, open the custom indicator code editor and create a new indicator.
+2. Paste the **entire** contents of `mnqDonchian1m.js` and save.
+3. Add it to a **1-minute** (or 2-minute) MNQ chart from the indicator list (tagged **MNQ bot**), and pick a `preset`.
+
+### Chart setup
+
+- **Include the overnight session.** The channel, ATR and ADX run over every bar.
+- **Load at least 11 days**, about 2 weeks for the 25K preset: it needs a whole week behind it for last week's high and low, and takes nothing until it has one. On a 1-minute chart that is twice the bars of a 2-minute chart.
+- **One check on first load:** signals should sit on the 1-minute candle where the 2-minute bar closed (its second minute). If everything looks a candle late, turn on `barTimeIsClose`.
+
+### The presets
+
+| | 50K shipped | 25K best |
+|---|---|---|
+| Book | The 50K bot as the lab runs it (`donchian_shipped`, $3,000 eval) | The 60% loop's best 25K setting (`donchian_eff_rth` + the loop's changes) |
+| Signal | 2-min close outside the previous 30 bars, ADX >= 25, efficiency >= 0.5, or the slow-trend rescue | The same, no rescue, and only if the close is under last week's high (longs) / over last week's low (shorts) |
+| Entry | Stop-entry 0.15 ATR beyond the signal close, 10 bars | At market on the next 2-minute bar's open |
+| Bracket | Stop 5 ATR (nearer if the day would pass -$1,000), target 1.75 ATR | Stop 5 ATR, target 1.25 ATR from the entry; out after 80 minutes without +1 ATR |
+| Size | 8 lots | 1 lot, 2 after a winning trade |
+| Day | Done at -$500, +$750 or -$1,000 | Done after 2 losers, at +$200 a lot, or at -$600 |
+| Held-back months (Jul 15 - Sep 30 2026 starts, 90-day pass) | **56.4%** (coin-flip twin 26.4%) | 35.9% (twin 23.2%); it led the selection months at 65.2% but did not hold up |
+
+### Updates: at bar close, or live
+
+`updates` = `close` (default) counts a 2-minute bar only once it has finished, so nothing drawn ever changes or disappears. `live` also counts the 2-minute bar whose second minute is still forming: a signal can appear and vanish within that minute. Every backtest decides on finished bars, and reading the forming bar was tested and added nothing.
+
+### Notes
+
+- **What it trades is the lab's engine, trade for trade:** every 2026 trade of both presets on 1-minute bars (241 and 372) to the cent, the same trades on 2-minute bars, and the same again with half-built bars re-mapped before each final call -- `tradovate/verify_1m.mjs` in the backtesting project.
+- **The day rules are modelled from this indicator's own trades.** It assumes the account trades nothing else.
+- **The 25K profit block is +$200 a lot:** the setting was tested at a fixed 2 lots with a +$400 block, and the pressing sizes applied after.
+- **Not verified inside Tradovate.** Pixel positions and fonts come from Tradovate's API docs.
+
 ## `emaMacdDatabox.js` — EMA + MACD databox
 
 A box in a corner of the chart with one row for the EMA cross and one for the MACD. Each row says which side its lines are on and warns when the row looks to be turning. It updates live with each tick, as the lines do, or once a bar at bar close if you prefer. It works on any chart: any timeframe, any bar type. It draws nothing else unless you switch the EMA lines on.
