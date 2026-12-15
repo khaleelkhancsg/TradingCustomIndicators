@@ -67,7 +67,10 @@
  *                          against the day's developing RTH value area, and a pin bar against it in the 5 bars before.
  *                          Each had a consistent lean in the lab's research and none is proven; they change no order.
  *   ● BOUGHT n @ price     the fill. TP / SL / TIME / FLIP / FLAT with the trade's dollars ($0.75 a side, no slippage)
- *   DAY DONE               the day stopped: profit block, breaker, losers, or the day limit
+ *   BOT DAY DONE           where the bot stops for the day (profit block, breaker, losers). With `dayStops` "show" (the
+ *                          default) signals and their orders go on after it; "bot" stops them, as the bot trades.
+ *   DAY DONE (day limit)   the platform's daily loss limit: no order after it either way (the account is closed for the
+ *                          day); later signals show as "day limit hit, no order"
  *
  * WHERE LABELS GO (2026-12-15): a signal's lines start just right of its candle and run right, below a buy's low /
  * above a sell's high, spaced in pixels so they stay apart and off the candles at any zoom; the stop / target labels sit to
@@ -203,12 +206,16 @@ function armLevels(sb, dir, K, dayReal, lots) {
 const FLAT0 = { pos: 0, dir: 0, sl: 0, tp: 0, fill: 0, posSet: 0, lots: 0, entBar: -1, entAtr: 0, mx: 0, mn: 0, mkt: false,
                 capped: false, limFill: false, armDir: 0, armPx: 0, armBar: -1, armBy: -1, armEp: 0, armLots: 0, armAtr: 0,
                 armSlD: 0, armTpD: 0, armSlPx: 0, armTpPx: 0, armCapped: false, isLimit: false, armSet: 0, armCount: 0,
-                dayReal: 0, dayLot: 0, dayLosses: 0, capHit: false, lastWin: false };
+                dayReal: 0, dayLot: 0, dayLosses: 0, capHit: false, lastWin: false, doneShown: false };
 const NSETS = 3, SETS = ["A", "B", "C"];
 const blockedOf = (S, K) => S.capHit || (K.breaker > 0 && S.dayReal <= -K.breaker) || (K.profitBlock > 0 && S.dayReal >= K.profitBlock) ||
   (K.blockPerLot > 0 && S.dayLot >= K.blockPerLot) || (K.maxLosses > 0 && S.dayLosses >= K.maxLosses);
 const blockReason = (S, K) => (S.capHit ? "day limit" : K.maxLosses > 0 && S.dayLosses >= K.maxLosses ? S.dayLosses + " losers"
   : (K.profitBlock > 0 && S.dayReal >= K.profitBlock) || (K.blockPerLot > 0 && S.dayLot >= K.blockPerLot) ? "profit block" : "breaker");
+// What stops new orders. dayStops "bot": every day rule, as the bot trades. "show" (the indicator's default): only the
+// platform's daily loss limit (the account cannot trade past it); the bot's own stops (breaker, profit block, losers) only
+// mark DAY DONE, and the signals and their orders go on.
+const stopsTrading = (S, K) => (K.dayStops === "bot" ? blockedOf(S, K) : S.capHit);
 const lotsFor = (S, K, B) => (K.press ? K.press.L0 + (S.lastWin ? K.press.step : 0) : B.lots);
 
 function stepOrders(S0, B, prevB, i, K) {
@@ -231,19 +238,21 @@ function stepOrders(S0, B, prevB, i, K) {
     if (ev.exit) ev.exit0 = ev.exit;
     ev.exit = { why, px: xp, pnl: net, capped: why === "SL" && S.capped, lots: S.lots };
     ev.seq.push({ t: "exit", why, pnl: net });
-    if (blockedOf(S, K)) ev.dayDone = { reason: blockReason(S, K), day: S.dayReal };
+    if (blockedOf(S, K) && !S.doneShown) { ev.dayDone = { reason: blockReason(S, K), day: S.dayReal }; S.doneShown = true; }
+    else if (S.capHit && ev.dayDone === undefined && blockReason(S, K) === "day limit" && S.doneLimit !== true) { ev.dayDone = { reason: "day limit", day: S.dayReal }; }
+    if (S.capHit) S.doneLimit = true;
     S.pos = 0;
   };
   // A new session: a trade still open came through a session that ended before the flat time (an early close): it
   // is out at that session's last close, on that day's books, as the lab's engine has it.
   if (!prevB || B.sk !== prevB.sk) {
     if (prevB && S.pos !== 0) { book(prevB.c, "FLAT"); ev.exit.early = true; ev.exit.at = prevB.x; ev.seq[ev.seq.length - 1].atMs = prevB.ms; }
-    S.dayReal = 0; S.dayLot = 0; S.dayLosses = 0; S.capHit = false;
+    S.dayReal = 0; S.dayLot = 0; S.dayLosses = 0; S.capHit = false; S.doneShown = false; S.doneLimit = false;
   }
   // 1. a working stop-entry (50K). A signal the other way cancels it at this open, before it can fill.
   if (S.pos === 0 && S.armDir !== 0) {
     const opposite = s2 !== 0 && s2 !== S.armDir;
-    if (flatNow || i > S.armBy || blockedOf(S, K) || opposite) {
+    if (flatNow || i > S.armBy || stopsTrading(S, K) || opposite) {
       ev.expire = { dir: S.armDir, px: S.armPx, why: opposite ? "cancelled" : "no fill" };
       S.armDir = 0;
     } else if (i > S.armBar) {
@@ -293,7 +302,7 @@ function stepOrders(S0, B, prevB, i, K) {
   }
   // 3. the previous bar's signal: a stop-entry (50K; a newer one replaces it) or a market order at this open (25K),
   // if its gate lets it through and the day is not done
-  if (S.pos === 0 && s2 !== 0 && prevB.enter && !flatNow && !blockedOf(S, K) && B.ct < B.noEntryCt) {
+  if (S.pos === 0 && s2 !== 0 && prevB.enter && !flatNow && !stopsTrading(S, K) && B.ct < B.noEntryCt) {
     const a = prevB.atr, lots = lotsFor(S, K, prevB);
     if (a > 0 && K.entry === "market") {
       const ref = B.o, slD = Math.max(a * K.slAtr, K.tick), tpD = Math.max(a * K.tpAtr, K.tick);
@@ -338,7 +347,7 @@ function stepOrders(S0, B, prevB, i, K) {
 // Will the signal on bar B place an order at the next bar? Known at B's close, except an exit the next bar could
 // trigger first. A flip's result is estimated at this close.
 function previewArm(S, B, K) {
-  if (B.sig === 0 || !B.enter || S.pos === B.sig || !(B.atr > 0) || blockedOf(S, K)) return null;
+  if (B.sig === 0 || !B.enter || S.pos === B.sig || !(B.atr > 0) || stopsTrading(S, K)) return null;
   const nct = ctOf(B.ms + K.tfMs);
   if (nct < K.startCt || nct >= B.noEntryCt || nct >= B.flatCt) return null;
   let day = S.dayReal, st = S;
@@ -347,7 +356,7 @@ function previewArm(S, B, K) {
     day += net;
     st = Object.assign({}, S, { dayReal: day, dayLot: S.dayLot + net / S.lots, dayLosses: S.dayLosses + (net < 0 ? 1 : 0), lastWin: net > 0,
                                 capHit: K.dayLossLimit > 0 && day <= -K.dayLossLimit });
-    if (blockedOf(st, K)) return null;
+    if (stopsTrading(st, K)) return null;
   }
   const lots = lotsFor(st, K, B);
   if (K.entry === "market") {
@@ -515,6 +524,7 @@ class mnqDonchian1m {
     // `contracts`: 0 (the default) keeps the preset's size; before 2026-12-15 it defaulted to 8, the 50K preset's own
     if (P.contracts !== undefined && num(P.contracts, 0) > 0 && !base.press) K.contracts = num(P.contracts, base.contracts);
     if (K.lateRangeAdr > 0 && K.contracts !== base.contracts) K.lateContracts = Math.max(1, Math.round(K.contracts * base.lateContracts / base.contracts));
+    K.dayStops = P.dayStops === "bot" ? "bot" : "show";
     if (P.vwapSkip === "off") K.vwapSkip = 0;
     else if (P.vwapSkip === "on") K.vwapSkip = PRESETS.bot1250.vwapSkip;
     if (P.__noPress) K.press = null;
@@ -649,13 +659,17 @@ class mnqDonchian1m {
         const { B, S, ev, pre, prevB, x, k: k2 } = r;
         // grey labels thin out: one per side in any 5 two-minute bars, so a run of refusals reads once
         const greyNear = (side) => { for (let j = k2 - 1; j >= Math.max(0, k2 - 5); j--) { const q = this.b2[j]; if (q && q.labSide === side) return true; } return false; };
-        if (B.sig !== 0 && !B.gateOk && !blockedOf(S, K)) {
+        const halted = stopsTrading(S, K);
+        if (B.sig !== 0 && halted && K.dayStops !== "bot" && S.pos !== -B.sig) {
+          // past the platform's daily loss limit: the signal, but no order (the account is closed for the day)
+          if (!greyNear(B.sig)) { block("s", x, B.sig === 1 ? B.l : B.h, B.sig === 1 ? 14 : -14, (B.sig === 1 ? "▲" : "▼") + " · day limit hit, no order", COL.grey, 11, false); B.labSide = B.sig; }
+        } else if (B.sig !== 0 && !B.gateOk && !halted) {
           // refused by a gate: no order, but it still exits and cancels
           const long = B.sig === 1, closes2 = S.pos === -B.sig;
           const why = !B.weekOk ? (long ? "past week high" : "past week low") : !B.htfOk ? K.emaTf + "m trend " + (B.htf === 1 ? "up" : B.htf === -1 ? "down" : "flat")
             : "stretched " + down(B.vwapDist, 1) + " ATR past VWAP";
           if (closes2 || (P.showSkipped !== false && !greyNear(B.sig))) { block("s", x, long ? B.l : B.h, long ? 14 : -14, (long ? "▲ " : "▼ ") + why + (closes2 ? " · closes trade" : ""), COL.grey, 11, false); B.labSide = B.sig; }
-        } else if (B.sig !== 0 && (pre || !blockedOf(S, K))) {
+        } else if (B.sig !== 0 && (pre || !halted)) {
           const long = B.sig === 1, mark = B.rescued ? (long ? "△" : "▽") : (long ? "▲" : "▼");
           const col = long ? COL.up : COL.dn, y = long ? B.l : B.h, sg = long ? 1 : -1;
           // on a bar that also closed a trade, start beyond that exit's label (and its DAY DONE line)
@@ -684,7 +698,7 @@ class mnqDonchian1m {
             textAt("ls", xAt(x, -6), x, pre.sl, "SL " + (pre.market ? "~" : "") + pre.sl.toFixed(2) + (pre.capped ? " · day limit" : ""), COL.dn, "rightMiddle", 10);
             textAt("lp", xAt(x, -6), x, pre.tp, "TP " + (pre.market ? "~" : "") + pre.tp.toFixed(2), COL.up, "rightMiddle", 10);
           }
-        } else if (B.sig === 0 && B.side !== 0 && B.inWin && P.showSkipped !== false && S.pos !== B.side && !blockedOf(S, K) && !(prevB && prevB.side === B.side) && !greyNear(1) && !greyNear(-1)) {
+        } else if (B.sig === 0 && B.side !== 0 && B.inWin && P.showSkipped !== false && S.pos !== B.side && !halted && !(prevB && prevB.side === B.side) && !greyNear(1) && !greyNear(-1)) {
           block("r", x, B.side === 1 ? B.l : B.h, B.side === 1 ? 12 : -12, refusal(B, K), COL.grey, 9, false); B.labSide = B.side;
         }
         if (ev.fill) {
@@ -703,7 +717,7 @@ class mnqDonchian1m {
           textAt("x", xAt(ex, 8), ex, e.px, name + " " + usd(e.pnl) + (e.capped ? " · day limit" : ""), fill, "leftMiddle", 11, true);
         }
         // DAY DONE: one line beyond the exit's label, on the side away from price (above an exit above the close, below one under it)
-        if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, ey >= B.c ? -14 : 14, "DAY DONE " + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + ")", COL.day, 10, true); }
+        if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, ey >= B.c ? -14 : 14, (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? "DAY DONE " : "BOT DAY DONE ") + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? ")" : "; signals go on)"), COL.day, 10, true); }
         if (ev.expire) textAt("e", xAt(x, 6), x, ev.expire.px, ev.expire.why, COL.grey, "leftMiddle", 9);
       }
       if (items.length) out.graphics = { items };
@@ -729,6 +743,7 @@ module.exports = {
     showWhy: predef.paramSpecs.bool(true),
     showSkipped: predef.paramSpecs.bool(true),
     showLineLabels: predef.paramSpecs.bool(true),
+    dayStops: predef.paramSpecs.enum({ show: "Signals go on after the bot's day stops (DAY DONE marks them); the daily loss limit still stops orders", bot: "Stop like the bot: nothing after DAY DONE" }, "show"),
     showTags: predef.paramSpecs.bool(true),
     showRound100: predef.paramSpecs.bool(true),
     showHvn: predef.paramSpecs.bool(true),
