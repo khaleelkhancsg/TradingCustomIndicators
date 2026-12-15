@@ -442,14 +442,16 @@ The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute
 
 **Round 100 lines** (`showRound100`, on by default): grey dashed lines at the round 100 at or below price and the one above it, moving with price. Only two, so the price scale stays tight; each level keeps its own line.
 
-**The tags** (`showTags`, on by default; every preset). A grey line under each placed signal, for your own judgement. They are **display only**: no order changes because of them.
+**HVN lines** (`showHvn`, on by default): amber dashed lines at the 4 high-volume nodes of the 5 whole sessions before today (every hour, volume spread over each 1-minute bar's range in 1-point bins, smoothed, the most prominent peaks: the lab's composite profile, `vcomposite`). Fixed for the session; only those within 0.75 of the average RTH range of price are drawn. Context only: in the lab, HVNs showed no bounce or break edge, and a breakout with one ahead did no worse.
 
-| Tag | Means | Why it is there |
-|---|---|---|
-| `cleared 29,700` | A round 100 lies within 0.5 ATR behind the signal: the breakout just went through it | Breakouts that had just cleared a round 100 did better in 2019-24, 2025 and 2026 on two of the three books |
-| `into 29,800` | The next round 100 lies before the target | Those did worse in 2025-26 on all three books, but not in 2019-24 |
-| `outside value` / `inside value` / `outside value, against` | Where the signal sits against the day's developing RTH volume profile's value area (70%, from 08:30 CT) | Breakouts already outside value their way did better than ones from inside it in all six book-years, not significant |
-| `broke a refusal` | A pin bar (one wick at least the body, the other at most half of it) pointed AGAINST the breakout in the five 2-minute bars before it | Those breakouts did better for the two shipped books in 2025 and 2026; flat for the $1,250 bot |
+**The tags** (`showTags`, on by default; every preset). A line under each placed signal, for your own judgement, e.g. `+ cleared 29,700 · - into 29,800 · + outside value = +1`. **`+` adds confidence, `-` takes it away, no sign means no lean;** the line ends with the net and is green when it is above 0, red below, grey at 0. They are **display only**: no order changes because of them.
+
+| Tag | Sign | Means | Why it is there |
+|---|---|---|---|
+| `cleared 29,700` | **+** | A round 100 lies within 0.5 ATR behind the signal: the breakout just went through it | Breakouts that had just cleared a round 100 did better in 2019-24, 2025 and 2026 on two of the three books |
+| `into 29,800` | **-** | The next round 100 lies before the target | Those did worse in 2025-26 on all three books, but not in 2019-24 |
+| `outside value` / `inside value` / `outside value, against` | **+** / **-** / none | Where the signal sits against the day's developing RTH volume profile's value area (70%, from 08:30 CT) | Breakouts already outside value their way did better than ones from inside it in all six book-years, not significant |
+| `broke a refusal` | **+** (none on the $1,250 bot) | A pin bar (one wick at least the body, the other at most half of it) pointed AGAINST the breakout in the five 2-minute bars before it | Those breakouts did better for the two shipped books in 2025 and 2026; flat for the $1,250 bot |
 
 None of these passed the lab's tests on data it was not found on. The research is in the backtesting project: `research/donchian_levels.mjs`, `donchian_round100_check.mjs`, `donchian_absorption.mjs`, `pin_bars.mjs`. The value area needs volume, and round 100s are read on the chart's own prices.
 

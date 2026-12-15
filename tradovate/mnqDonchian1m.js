@@ -52,6 +52,8 @@
  * WHAT IS DRAWN (on the 1-minute candle where the 2-minute bar closed)
  *   thin green/red lines   the Donchian channel the forming 2-minute bar is judged against
  *   grey dashed lines      the round 100 at or below price and the one above it (showRound100)
+ *   amber dashed lines     the high-volume nodes of the 5 sessions before this one (showHvn), those within 0.75 of the
+ *                          average RTH range of price. Context only: HVNs showed no bounce or break edge in the lab
  *   grey dotted lines      last week's high and low (25K best: the no-chase lines)
  *   ▲ BUY n / ▼ SELL n     a signal and what it places: a stop-entry (50K, $1,250 bot) or a market order at the next
  *                          open (25K best). ▲ 10m trend down / ▲ stretched 8.1 ATR past VWAP: refused by a gate.
@@ -59,7 +61,8 @@
  *                          ▲ past week high: a breakout beyond last week's range, not taken (25K). A bare ▲:
  *                          already in that trade, or too late in the session
  *   gold / red / green     stop-entry, stop, target
- *   cleared 29,700 · into 29,800 · outside value · broke a refusal   (showTags) readings beside a placed signal,
+ *   + cleared 29,700 · - into 29,800 · + outside value · + broke a refusal  = +2   (showTags) readings beside a placed
+ *                          signal: + adds confidence, - takes it away, no sign = no lean; green / red by the net. They are
  *                          DISPLAY ONLY: a round 100 just cleared / ahead before the target, where the signal sits
  *                          against the day's developing RTH value area, and a pin bar against it in the 5 bars before.
  *                          Each had a consistent lean in the lab's research and none is proven; they change no order.
@@ -380,6 +383,49 @@ function vpValueArea(P, frac) {
   }
   return { val: lo + 0.5, vah: hi + 0.5 };
 }
+// The high-volume nodes of the 5 whole sessions before this one (all hours), as the lab's compositeLevels: 1-point bins,
+// smoothed with a Gaussian of 1.5% of the 10-session average RTH range (at least 1 bin), peaks at least 8% of that range
+// apart and at least a tenth of the tallest, the 4 most prominent. Fixed for the session.
+function gaussSmooth(v, sigma) {
+  const n = v.length, r = Math.ceil(4 * sigma), w = []; let sum = 0;
+  for (let k = -r; k <= r; k++) { const x = Math.exp(-0.5 * (k / sigma) * (k / sigma)); w.push(x); sum += x; }
+  const at = (i) => { const m = 2 * n; let j = ((i % m) + m) % m; if (j >= n) j = m - 1 - j; return v[j]; };
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) { let s2 = 0; for (let k = -r; k <= r; k++) s2 += w[k + r] * at(i + k); out[i] = s2 / sum; }
+  return out;
+}
+function findPeaks(y, distance, minProm) {
+  const n = y.length, peaks = [];
+  for (let i = 1; i < n - 1; i++) {
+    if (!(y[i] > y[i - 1])) continue;
+    let j = i; while (j + 1 < n && y[j + 1] === y[i]) j++;
+    if (j + 1 < n && y[j + 1] < y[i]) peaks.push((i + j) >> 1);
+    i = j;
+  }
+  const order = peaks.slice().sort((a, b) => y[b] - y[a]), keep = new Set(peaks), out = [];
+  for (const p of order) { if (!keep.has(p)) continue; for (const q of peaks) if (q !== p && Math.abs(q - p) < distance) keep.delete(q); }
+  for (const p of peaks) {
+    if (!keep.has(p)) continue;
+    let l = y[p], r = y[p];
+    for (let i = p - 1; i >= 0 && y[i] <= y[p]; i--) if (y[i] < l) l = y[i];
+    for (let i = p + 1; i < n && y[i] <= y[p]; i++) if (y[i] < r) r = y[i];
+    if (y[p] - Math.max(l, r) >= minProm) out.push({ i: p, prom: y[p] - Math.max(l, r) });
+  }
+  return out;
+}
+function compositeHvns(done, rthRanges, nodes) {
+  if (done.length < 5) return null;
+  let sum = 0, c = 0; for (const r of rthRanges.slice(-10)) if (r === r) { sum += r; c++; }
+  if (c < 5) return null;
+  const U = sum / c, last = done.slice(-5);
+  let lo = Infinity, hi = -Infinity; for (const d of last) { lo = Math.min(lo, d.lo); hi = Math.max(hi, d.hi); }
+  const raw = new Array(hi - lo + 1).fill(0);
+  for (const d of last) for (let k = d.lo; k <= d.hi; k++) raw[k - lo] += d.bins[k] || 0;
+  const sm = gaussSmooth(raw, Math.max(1, 0.015 * U));
+  let mx = 0; for (const x of sm) if (x > mx) mx = x;
+  const top = findPeaks(sm, Math.max(2, Math.floor(0.08 * U)), 0.1 * mx).sort((a, b) => b.prom - a.prom).slice(0, nodes);
+  return { U, prices: top.map((t) => lo + t.i + 0.5).sort((a, b) => a - b) };
+}
 const thou = (v) => String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 const down = (v, dp) => { const m = Math.pow(10, dp); return (Math.floor(v * m) / m).toFixed(dp); };
@@ -395,18 +441,36 @@ const COL = { up: "#26a65b", dn: "#d1566e", gold: "#e0c341", time: "#e0893a", gr
 const num = (v, d) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
 
 class mnqDonchian1m {
-  init() { this.m = []; this.b2 = []; this.s2 = []; this.vp = null; }
+  init() { this.m = []; this.b2 = []; this.s2 = []; this.vp = null; this.cp = null; }
 
   // the day's RTH volume profile from FINISHED 1-minute bars (a bar is added once the next one has arrived, so a re-called
   // forming bar is never counted twice); a new session starts a new one
   vpCatchUp(idx) {
-    if (idx === 0 || !this.vp) this.vp = { next: 0, sk: null, P: vpNew() };
+    if (idx === 0 || !this.vp) { this.vp = { next: 0, sk: null, P: vpNew() }; this.cp = { sk: null, cur: null, done: [], rth: [], hvn: null }; }
     while (this.vp.next < idx) {
       const q = this.m[this.vp.next]; this.vp.next++;
       if (!q) continue;
       if (q.sk1 !== this.vp.sk) { this.vp.sk = q.sk1; this.vp.P = vpNew(); }
       if (q.ct1 >= 510 && q.ct1 < 900) vpAdd(this.vp.P, q.l1, q.h1, q.v1);
+      // the session's whole profile (every hour) and its RTH range, for the composite
+      const cp = this.cp;
+      if (q.sk1 !== cp.sk) this.cpRoll(q.sk1);
+      vpAdd(cp.cur.P, q.l1, q.h1, q.v1);
+      if (q.ct1 >= 510 && q.ct1 < 900) { cp.cur.rHi = Math.max(cp.cur.rHi, q.h1); cp.cur.rLo = Math.min(cp.cur.rLo, q.l1); }
     }
+  }
+
+  // a new session: the last one joins the finished list, and the HVNs for the new one are worked out from the 5 before it
+  cpRoll(sk) {
+    const cp = this.cp;
+    if (cp.cur) {
+      if (cp.cur.P.total > 0) cp.done.push({ lo: cp.cur.P.lo, hi: cp.cur.P.hi, bins: cp.cur.P.bins });
+      if (cp.done.length > 5) cp.done.shift();
+      cp.rth.push(cp.cur.rHi > cp.cur.rLo ? cp.cur.rHi - cp.cur.rLo : NaN);
+      if (cp.rth.length > 10) cp.rth.shift();
+    }
+    cp.sk = sk; cp.cur = { P: vpNew(), rHi: -Infinity, rLo: Infinity };
+    cp.hvn = compositeHvns(cp.done, cp.rth, 4);
   }
 
   // the tags for a signal on 2-minute bar k, whose last 1-minute bar is `gate`
@@ -416,8 +480,8 @@ class mnqDonchian1m {
       // the round 100 at or behind the close (the breakout's side) and the next one ahead
       const behind = d > 0 ? Math.floor(c / 100) * 100 : Math.ceil(c / 100) * 100, nextR = behind + d * 100;
       const back = d * (c - behind), fwd = d * (nextR - c);
-      if (back > 0 && back <= 0.5 * a) tags.push("cleared " + thou(behind));
-      if (fwd > 0 && fwd <= K.tpAtr * a) tags.push("into " + thou(nextR));
+      if (back > 0 && back <= 0.5 * a) tags.push({ t: "cleared " + thou(behind), s: 1 });
+      if (fwd > 0 && fwd <= K.tpAtr * a) tags.push({ t: "into " + thou(nextR), s: -1 });
     }
     if (gate && gate.ct1 >= 510 && gate.ct1 < 900 && this.vp && this.vp.sk === gate.sk1) {
       let P = this.vp.P;
@@ -425,13 +489,14 @@ class mnqDonchian1m {
       if (P.total > 0) {
         const va = vpValueArea(P, 0.7), above = c > va.vah, below = c < va.val;
         B.valueSide = !above && !below ? 1 : (d > 0 ? above : below) ? 0 : 2;
-        tags.push(B.valueSide === 1 ? "inside value" : B.valueSide === 0 ? "outside value" : "outside value, against");
+        tags.push(B.valueSide === 1 ? { t: "inside value", s: -1 } : B.valueSide === 0 ? { t: "outside value", s: 1 } : { t: "outside value, against", s: 0 });
       }
     }
     let refused = false;
     for (let j = Math.max(0, k - 5); j < k; j++) { const q = this.b2[j]; if (q && pinOf(q.o, q.h, q.l, q.c) === -d) refused = true; }
     B.refused = refused;
-    if (refused) tags.push("broke a refusal");
+    // the $1,250 bot's breakouts showed no lean either way after a refusal; the two shipped books' did better
+    if (refused) tags.push({ t: "broke a refusal", s: K.emaFilter ? 0 : 1 });
     return tags;
   }
 
@@ -470,6 +535,7 @@ class mnqDonchian1m {
     B.gateOk = B.weekOk && B.htfOk && B.vwapOk;
     B.enter = B.sig !== 0 && B.gateOk;
     B.tags = B.sig !== 0 ? this.tagsFor(k, B, gate, K) : null;
+    B.tagNet = B.tags ? B.tags.reduce((v, x) => v + x.s, 0) : 0;
     this.b2[k] = B;
     if (k >= 256) { this.b2[k - 256] = undefined; this.s2[k - 256] = undefined; }
     const prevS = k > 0 && this.s2[k - 1] ? this.s2[k - 1] : FLAT0;
@@ -508,6 +574,7 @@ class mnqDonchian1m {
     const M = { ms, minGap, wkKey, wH, wL, pH, pL, agg: prev ? prev.agg : null, k: prev ? prev.k : 0, last: prev ? prev.last : null,
                 sk1, vS, vPV, vw1, atr1: tfChart === 60000 ? atr1 : NaN, c1: c, ct1, l1: l, h1: h, v1: v, idx1: idx };
     this.vpCatchUp(idx);
+    if (this.cp.sk !== sk1) this.cpRoll(sk1);   // every bar before this one is in: the new session's HVNs are ready now
     const closes = [];
     const bucket = Math.floor(ms / K.tfMs);
     // a 2-minute bar left open by the bar before (its second minute was forming, or missing): it is finished now
@@ -538,6 +605,12 @@ class mnqDonchian1m {
     if (P.showChannel !== false && L2 && Number.isFinite(L2.ndh)) { out.dcHigh = L2.ndh; out.dcLow = L2.ndl; }
     if (P.showWeek !== false && K.weekGate && Number.isFinite(pH)) { out.weekHigh = pH; out.weekLow = pL; }
     if (P.showTrend !== false && K.rescueMin > 0 && L2 && L2.B.settled) { out.trendFast = L2.B.tF; out.trendSlow = L2.B.tS; }
+    // the 5-session HVNs within 0.75 of the average RTH range of this bar's close, dashed (the far ones are left out so the
+    // price scale stays tight); a session's nodes are fixed, and a new session's start a bar late so no line joins them
+    if (P.showHvn !== false && this.cp && this.cp.hvn) {
+      const hv = this.cp.hvn, sameSes = prev && prev.sk1 === sk1;
+      hv.prices.forEach((p2, q) => { if (sameSes && Math.abs(p2 - c) <= 0.75 * hv.U) out["hvn" + q] = p2; });
+    }
     // the round 100s either side of price: the one at or below this bar's close and the one above, dashed (two only, so the
     // price scale stays tight). Each level keeps its own plot (by its hundred, odd or even), so a line never jumps to
     // another level; where a plot moves on to a new level it skips a bar.
@@ -582,7 +655,11 @@ class mnqDonchian1m {
           else if (S.pos !== B.sig) str = mark + " · too late";
           text("s", x, y, str, col, "centerMiddle", 13, true);
           if (pre && why && !(prevB && prevB.sig === B.sig)) text("w", x, y, readings(B), col, "centerMiddle", 10, false, long ? 15 : -15);
-          if (pre && P.showTags !== false && B.tags && B.tags.length && !(prevB && prevB.sig === B.sig)) text("g", x, y, B.tags.join(" · "), COL.week, "centerMiddle", 10, false, long ? (why ? 28 : 15) : why ? -28 : -15);
+          if (pre && P.showTags !== false && B.tags && B.tags.length && !(prevB && prevB.sig === B.sig)) {
+            // + adds confidence, - takes it away, no sign = no lean; the net decides the colour
+            const line = B.tags.map((g) => (g.s > 0 ? "+ " : g.s < 0 ? "- " : "") + g.t).join(" · ") + "  = " + (B.tagNet > 0 ? "+" : "") + B.tagNet;
+            text("g", x, y, line, B.tagNet > 0 ? COL.up : B.tagNet < 0 ? COL.dn : COL.week, "centerMiddle", 10, B.tagNet !== 0, long ? (why ? 28 : 15) : why ? -28 : -15);
+          }
           if (pre && labels) {
             if (!pre.market) textAt("lt", xAt(x, -6), x, pre.px, (long ? "BUY STOP " : "SELL STOP ") + pre.px.toFixed(2), COL.gold, "rightMiddle", 10);
             textAt("ls", xAt(x, -6), x, pre.sl, "SL " + (pre.market ? "~" : "") + pre.sl.toFixed(2) + (pre.capped ? " · day limit" : ""), COL.dn, "rightMiddle", 10);
@@ -634,6 +711,7 @@ module.exports = {
     showLineLabels: predef.paramSpecs.bool(true),
     showTags: predef.paramSpecs.bool(true),
     showRound100: predef.paramSpecs.bool(true),
+    showHvn: predef.paramSpecs.bool(true),
     barTimeIsClose: predef.paramSpecs.bool(false),
   },
   inputType: meta.InputType.BARS,
@@ -643,6 +721,7 @@ module.exports = {
     weekHigh: { title: "Last week's high" }, weekLow: { title: "Last week's low" },
     trendFast: { title: "Trend EMA 125" }, trendSlow: { title: "Trend EMA 500" },
     round0: { title: "Round 100 (even)" }, round1: { title: "Round 100 (odd)" },
+    hvn0: { title: "HVN 1 (5-session)" }, hvn1: { title: "HVN 2 (5-session)" }, hvn2: { title: "HVN 3 (5-session)" }, hvn3: { title: "HVN 4 (5-session)" },
     trigA: { title: "Stop-entry" }, stopA: { title: "Stop" }, targetA: { title: "Target" },
     trigB: { title: "Stop-entry (2)" }, stopB: { title: "Stop (2)" }, targetB: { title: "Target (2)" },
     trigC: { title: "Stop-entry (3)" }, stopC: { title: "Stop (3)" }, targetC: { title: "Target (3)" },
@@ -653,6 +732,7 @@ module.exports = {
       dcHigh: { color: "#3d7a5a" }, dcLow: { color: "#7a3d3d" }, weekHigh: { color: "#8a8f98" }, weekLow: { color: "#8a8f98" },
       trendFast: { color: "#4a6f99" }, trendSlow: { color: "#6f5a99" },
       round0: { color: "#7d8590", lineStyle: 3 }, round1: { color: "#7d8590", lineStyle: 3 },
+      hvn0: { color: "#c08a3e", lineStyle: 3 }, hvn1: { color: "#c08a3e", lineStyle: 3 }, hvn2: { color: "#c08a3e", lineStyle: 3 }, hvn3: { color: "#c08a3e", lineStyle: 3 },
       trigA: { color: "#e0c341" }, stopA: { color: "#d1566e" }, targetA: { color: "#26a65b" },
       trigB: { color: "#e0c341" }, stopB: { color: "#d1566e" }, targetB: { color: "#26a65b" },
       trigC: { color: "#e0c341" }, stopC: { color: "#d1566e" }, targetC: { color: "#26a65b" },
