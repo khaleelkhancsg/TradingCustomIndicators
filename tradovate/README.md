@@ -469,7 +469,7 @@ None of these passed the lab's tests on data it was not found on. The research i
 
 ## `emaMacdDatabox.js` — EMA + MACD databox
 
-A box in a corner of the chart with one row for the EMA cross and one for the MACD. Each row says which side its lines are on and warns when the row looks to be turning. It updates live with each tick, as the lines do, or once a bar at bar close if you prefer. It works on any chart: any timeframe, any bar type. It draws nothing else unless you switch the EMA lines on.
+A box in a corner of the chart with one row for the EMA cross and one for the MACD. Each row says which side its lines are on and warns when the row looks to be turning. It updates once a bar, at bar close, or live with each tick if you prefer. It works on any chart: any timeframe, any bar type. It draws nothing else unless you switch the EMA lines on.
 
 ### Install
 
@@ -533,8 +533,8 @@ A box in a corner of the chart with one row for the EMA cross and one for the MA
   - `learnedRow` = `auto` shows it on 1-minute charts once the file carries a model, `on` everywhere (its readings are 1-minute ones), `off` never.
   - It is your read, made consistent. It is not tested as a predictor, and the box's other readings predicted nothing on their own.
 - **On a 5-minute chart, a warning means the trend is still on.** Over 17 years the 5-minute EMA and MACD warnings called the wrong way: after a "Potentially short" on the long side, price kept rising more often than chance. Measured in the same 18-point race: MNQ 2019-2025 -1.4 (EMA) and -1.1 (MACD) points of win rate; NQ 2010-2018 -1.7 and -1.4; ES 2010-2026, data nobody had tested, -2.2 and -1.6, worse than all 100 random markets. Wrong way in 15 of 17 years, but close to zero since 2023. Read a 5-minute warning as the trend pausing, not turning.
-- **Live, by default.** The box reads the forming bar, so it moves with each tick as Tradovate's EMA and MACD lines do, on any timeframe. A row can change and change back while a bar forms. Once the bar closes, it reads what the at-close box reads for that bar. Its top line says `live`.
-- **At bar close** (`updates`) reads the bar that last finished instead, so the box changes once a bar and never flickers. Its top line says `at bar close`.
+- **At bar close, by default** (since 2026-12-15). The box reads the bar that last finished, so it changes once a bar and never flickers. Its top line says `at bar close`. Every test of the box read finished bars, and reading the forming bar added nothing in the lab: live against close gained what random markets gain, and 60% of live flips undid themselves before the minute closed (`research/databox_live.mjs` in the backtesting project).
+- **Live** (`updates`) reads the forming bar instead, so it moves with each tick as Tradovate's EMA and MACD lines do. A row can change and change back while a bar forms. Once the bar closes, it reads what the at-close box reads for that bar. Its top line says `live`.
   - My backtests read the box both ways. Read live, 60% of flips undo themselves before their minute closes.
   - Taking signals the moment the box flips did no better than waiting for the close, against random markets.
 - **It can't be dragged.** Tradovate gives indicators no mouse input.
@@ -551,7 +551,7 @@ A box in a corner of the chart with one row for the EMA cross and one for the MA
 | `macdFast`, `macdSlow`, `macdSignal` | 12, 26, 9 | The MACD row, as Tradovate's MACD |
 | `emaWarning` | gap closing faster | When the EMA row warns: the gap closing faster than the bar before (`speed`), closing at all (`closer`, the first version's), moving less than the bar before (`slowing`, momentum fading), or `off` |
 | `macdWarning` | on | The MACD row's warning: its histogram bar smaller than the one before |
-| `updates` | live | `live` reads the forming bar with every tick; `close` reads the last finished bar, once a bar. It replaced `readFormingBar` (off) on 2026-11-23, and a chart that saved that setting now reads live |
+| `updates` | close | `close` reads the last finished bar, once a bar; `live` reads the forming bar with every tick. Live was the default from 2026-11-23 to 2026-12-15; a chart that saved `live` keeps it, so set it back to `close` there. It replaced `readFormingBar` (off), which is no longer read |
 | `vwapSlope` | adaptive | `adaptive` marks "(weak)" the side of VWAP's slope whose warnings lost over the last 60 sessions (1-minute charts; elsewhere it reads as off). `mark` greys the warnings calling the way the RTH VWAP moved over the last 15 minutes, `hide` shows the row's plain side instead of them, `off` shows every warning plainly |
 | `fastRow` | auto | The fast EMA row: `auto` on 1-minute charts, `on`, or `off` |
 | `fastEmaFast`, `fastEmaSlow` | 3, 13 | The fast row's two lengths, warning when momentum slows. 3 and 13 are the tested ones |

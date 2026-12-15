@@ -64,12 +64,14 @@
  * the forming bar too while the box reads it. A warning does not reset it: the lines have
  * not crossed.
  *
- * LIVE, BY DEFAULT. The box reads the forming bar, so it moves with each tick, as
- * Tradovate's EMA and MACD lines do. A row can change and change back while a bar forms.
- * Once the bar closes, the row reads what it would have read at bar close.
- * "Updates: At bar close" reads the last finished bar instead: one change a bar, and no
- * flicker. Until 2026-11-23 this was "Read forming bar", off by default; a saved value of
- * that setting is no longer read.
+ * AT BAR CLOSE, BY DEFAULT (since 2026-12-15). The box reads the last finished bar: one change a
+ * bar, and no flicker. Every test of the box read finished bars, and reading the forming bar
+ * added nothing in the lab (mnq_chart_lab research/databox_live.mjs: live against close gains
+ * what random markets gain, and 60% of live flips undo themselves before the minute closes).
+ * "Updates: Live" reads the forming bar instead, moving with each tick as Tradovate's EMA and
+ * MACD lines do; a row can then change and change back while a bar forms. From 2026-11-23 to
+ * 2026-12-15 live was the default; before that this was "Read forming bar", off by default, and
+ * a saved value of that setting is no longer read.
  *
  * WHERE IT SITS. In a corner of the chart ("Corner", top right by default), "Box X" and
  * "Box Y" pixels in from it. Tradovate gives an indicator no mouse input, so the box cannot
@@ -412,7 +414,7 @@ class EmaMacdDatabox {
             out.emaSlow = es.v;
         }
         if (d.isLast()) {
-            const live = p.updates !== "close";
+            const live = p.updates === "live";
             out.graphics = { items: this.box(live || !prev ? S : prev, live) };
         }
         return out;
@@ -497,7 +499,7 @@ module.exports = {
         macdSignal: predef.paramSpecs.period(9),
         emaWarning: predef.paramSpecs.enum({ speed: "Gap closing faster than the bar before", closer: "Gap closing at all", slowing: "Momentum slowing: gap moving less than the bar before", off: "Off" }, "speed"),
         macdWarning: predef.paramSpecs.bool(true),
-        updates: predef.paramSpecs.enum({ live: "Live: the forming bar, every tick", close: "At bar close" }, "live"),
+        updates: predef.paramSpecs.enum({ close: "At bar close", live: "Live: the forming bar, every tick" }, "close"),
         vwapSlope: predef.paramSpecs.enum({ adaptive: "Adaptive (1-minute charts): mark the side of VWAP's slope that lost over the last 60 sessions", mark: "Mark warnings that agree with VWAP's 15-minute slope (weak)", hide: "Hide those warnings", off: "Off" }, "adaptive"),
         fastRow: predef.paramSpecs.enum({ auto: "On 1-minute charts", on: "On", off: "Off" }, "auto"),
         fastEmaFast: predef.paramSpecs.period(3),
