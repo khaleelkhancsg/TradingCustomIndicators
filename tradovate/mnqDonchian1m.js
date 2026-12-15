@@ -2,7 +2,7 @@
  * MNQ Donchian on a 1-MINUTE chart: calculated on 2-minute bars, drawn on the 1-minute candles.
  * (It also runs on a 2-minute chart, bar for bar.)
  *
- * Two presets (`preset`):
+ * Three presets (`preset`):
  *
  *   50K shipped    the 50K bot's book as the backtesting lab runs it (strategies/donchian_shipped.mjs on the
  *                  $3,000 eval): a 2-min close outside the PREVIOUS 30 bars' high/low, ADX(14) >= 25,
@@ -27,6 +27,19 @@
  *                  65.2% of combines passed); with it enforced live, as here, its worst period is 53.3%. On the
  *                  held-back months it passed 35.9% either way (its coin-flip twin 23.2%): it did NOT hold up.
  *
+ *   25K $1,250 bot  the $1,250 bot whole (strategies/donchian_1250.mjs, = mnqDonchian1250.js): the 50K breakout and
+ *                  stop-entry, only WITH the 10-minute EMA 9/21 (last closed 10-minute bar); half size (4 -> 2 lots)
+ *                  once the day's RTH range reaches 0.9 of its 10-session average; stop 5 ATR (or nearer where the day
+ *                  would reach -$600), target 1.75 ATR; out at the next open after 20 bars (40 minutes) without 1 ATR
+ *                  of profit; -$300 breaker, +$250 profit block, the $600 limit; flat from 15:06.
+ *                  PLUS THE VWAP SKIP (`vwapSkip`, on for this preset): no order when the signal's last closed
+ *                  1-minute bar is more than 7.3 1-minute ATRs (ATR 14) past the RTH VWAP on the breakout's own side.
+ *                  Research (2026-12-15, research/donchian_ema_support.mjs + donchian_vwapdist_control.mjs, 90-day pass
+ *                  measure): 2025 45.5% -> 67.9% (the 7.3 was fitted on 2025), 2026 57.9% -> 66.7%, held back (Jul 15
+ *                  - Sep 30 starts) 43.6% -> 71.8%, where skipping as many signals at random averaged 37.0 / 48.7 /
+ *                  49.3%. A LEAD, not a result: the reading was chosen after looking at 2026, it did not help the two
+ *                  other presets, and it failed on NQ 2010-2018. It needs a 1-minute chart (it reads 1-minute bars).
+ *
  * Both are 2-minute books: every reading, order and exit is decided on finished 2-minute bars, as the lab and the
  * bots do. On a 1-minute chart the 2-minute bars are built here, clock-aligned (:00-:02, :02-:04, ... ), from the
  * chart's own 1-minute bars; a 2-minute bar counts once its second minute has closed (or, after a gap, when the next
@@ -39,7 +52,8 @@
  * WHAT IS DRAWN (on the 1-minute candle where the 2-minute bar closed)
  *   thin green/red lines   the Donchian channel the forming 2-minute bar is judged against
  *   grey dotted lines      last week's high and low (25K best: the no-chase lines)
- *   ▲ BUY n / ▼ SELL n     a signal and what it places: a stop-entry (50K) or a market order at the next open (25K).
+ *   ▲ BUY n / ▼ SELL n     a signal and what it places: a stop-entry (50K, $1,250 bot) or a market order at the next
+ *                          open (25K best). ▲ 10m trend down / ▲ stretched 8.1 ATR past VWAP: refused by a gate.
  *                          △/▽ · trend: let through by the slow-trend rescue. · flip: closes the open trade first.
  *                          ▲ past week high: a breakout beyond last week's range, not taken (25K). A bare ▲:
  *                          already in that trade, or too late in the session
@@ -64,7 +78,7 @@ const xAt = (idx, dpx) => (op && px && dpx ? op(du(idx), "+", px(dpx)) : du(idx)
 const COMMON = {
   period: 30, adxMin: 25, adxPeriod: 14, atrPeriod: 14, cooldownBars: 1, effPeriod: 20, effMin: 0.5,
   trendFast: 125, trendSlow: 500, trendMinBars: 1500, startCt: 510, endCt: 900,
-  trigAtr: 0.15, armBars: 10, timeExitAtr: 1, lateContracts: 0, lateRangeAdr: 0, adrSessions: 10,
+  trigAtr: 0.15, armBars: 10, timeExitAtr: 1, lateContracts: 0, lateRangeAdr: 0, adrSessions: 10, vwapSkip: 0,
   emaFilter: false, emaTf: 10, emaFast: 9, emaSlow: 21,
   pointValue: 2, commission: 0.75, slip: 0.25, tick: 0.25, tfMs: 120000,
 };
@@ -77,6 +91,10 @@ const PRESETS = {
                 slAtr: 5, tpAtr: 1.25, contracts: 2, timeExitBars: 40,
                 dayLossLimit: 600, capStop: true, breaker: 0, profitBlock: 0, blockPerLot: 200, maxLosses: 2,
                 weekGate: true, press: { L0: 1, step: 1 } },
+  bot1250:    { ...COMMON, name: "25K $1,250 bot", entry: "stop", rescueMin: 0.45, flattenCt: 905, noEntryCt: 895,
+                slAtr: 5, tpAtr: 1.75, contracts: 4, lateContracts: 2, lateRangeAdr: 0.9, timeExitBars: 20,
+                dayLossLimit: 600, capStop: true, breaker: 300, profitBlock: 250, blockPerLot: 0, maxLosses: 0,
+                weekGate: false, press: null, emaFilter: true, vwapSkip: 7.3 },
 };
 
 // ── time: UTC -> America/Chicago with US DST rules, no Intl dependency ───
@@ -125,9 +143,28 @@ function barState(bars, i, prev, o, h, l, c, ms, K) {
   const rescued = plain === 0 && raw !== 0 && inWin && K.rescueMin > 0 && settled && Number.isFinite(eff) && eff >= K.rescueMin && trend === raw;
   const sig = plain !== 0 ? plain : rescued ? raw : 0;
   const sk = sessionOf(ms);
+  // how much of its usual RTH range the day has covered (bot1250: half size once it reaches 0.9)
+  let hist = prev ? prev.hist : NO_HIST, rHi = NaN, rLo = NaN;
+  if (prev && prev.sk === sk) { rHi = prev.rHi; rLo = prev.rLo; }
+  else if (prev) hist = hist.concat([prev.rHi > prev.rLo ? prev.rHi - prev.rLo : NaN]).slice(-K.adrSessions);
+  if (inWin) { rHi = Number.isNaN(rHi) ? h : Math.max(rHi, h); rLo = Number.isNaN(rLo) ? l : Math.min(rLo, l); }
+  let sum = 0, cnt = 0;
+  for (const r of hist) if (r > 0) { sum += r; cnt++; }
+  const adrPts = cnt ? sum / cnt : NaN, used = adrPts > 0 && Number.isFinite(rHi) ? (rHi - rLo) / adrPts : 0;
+  const lots = K.lateRangeAdr > 0 && used >= K.lateRangeAdr ? K.lateContracts : K.contracts;
+  // the 10-minute EMA 9/21 on clock-aligned 10-minute bars built from these 2-minute bars, a bucket counted once closed
+  const bMs = K.emaTf * 60000, bkt = Math.floor(ms / bMs);
+  let hF = prev ? prev.hF : NaN, hS = prev ? prev.hS : NaN, hLast = prev ? prev.hLast : NaN;
+  if (K.emaFilter) {
+    const aHF = 2 / (K.emaFast + 1), aHS = 2 / (K.emaSlow + 1);
+    const close10 = (x) => { hF = Number.isFinite(hF) ? aHF * x + (1 - aHF) * hF : x; hS = Number.isFinite(hS) ? aHS * x + (1 - aHS) * hS : x; };
+    if (prev && prev.bkt !== bkt && hLast !== prev.bkt) { close10(prev.c); hLast = prev.bkt; }
+    if (ms - bkt * bMs === bMs - K.tfMs) { close10(c); hLast = bkt; }
+  }
+  const htf = Number.isFinite(hF) ? Math.sign(hF - hS) || 0 : 0;
   return { o, h, l, c, ms, ct, tr, atr, trX, pdmX, ndmX, adx, path, eff, dh, dl, dhAt, dlAt, side, raw,
-           lastRaw: raw ? i : lastRaw, inWin, effOk, plain, tF, tS, trend, settled, rescued, sig, sk, lots: K.contracts,
-           flatCt: K.flattenCt, noEntryCt: K.noEntryCt };
+           lastRaw: raw ? i : lastRaw, inWin, effOk, plain, tF, tS, trend, settled, rescued, sig, sk, lots,
+           hist, rHi, rLo, adrPts, used, bkt, hF, hS, hLast, htf, flatCt: K.flattenCt, noEntryCt: K.noEntryCt };
 }
 
 // The stop-entry a 50K signal arms, in the live price convention (from the signal close, on real ticks); the
@@ -327,7 +364,11 @@ class mnqDonchian1m {
     const P = this.props || {};
     const base = PRESETS[P.preset] || PRESETS.shipped50k;
     const K = Object.assign({}, base, { research: !!P.__research });
+    // `contracts`: 0 (the default) keeps the preset's size; before 2026-12-15 it defaulted to 8, the 50K preset's own
     if (P.contracts !== undefined && num(P.contracts, 0) > 0 && !base.press) K.contracts = num(P.contracts, base.contracts);
+    if (K.lateRangeAdr > 0 && K.contracts !== base.contracts) K.lateContracts = Math.max(1, Math.round(K.contracts * base.lateContracts / base.contracts));
+    if (P.vwapSkip === "off") K.vwapSkip = 0;
+    else if (P.vwapSkip === "on") K.vwapSkip = PRESETS.bot1250.vwapSkip;
     if (P.__noPress) K.press = null;
     if (P.__dayLossLimit !== undefined) K.dayLossLimit = num(P.__dayLossLimit, K.dayLossLimit);
     return K;
@@ -341,7 +382,15 @@ class mnqDonchian1m {
     // last week's high, a short over last week's low; no week behind it yet, nothing is taken)
     B.weekHi = gate.pH; B.weekLo = gate.pL; B.x = a.lastIdx;
     const wk = Number.isFinite(gate.pH) && Number.isFinite(gate.pL) && gate.pH > gate.pL;
-    B.gateOk = !K.weekGate || (B.sig === 1 ? wk && B.c < gate.pH : B.sig === -1 ? wk && B.c > gate.pL : true);
+    B.weekOk = !K.weekGate || (B.sig === 1 ? wk && B.c < gate.pH : B.sig === -1 ? wk && B.c > gate.pL : true);
+    // bot1250: only with the 10-minute EMA 9/21
+    B.htfOk = !K.emaFilter || B.htf === B.sig;
+    // the VWAP skip (research/donchian_ema_support.mjs): no order when the signal's last closed 1-minute bar is more
+    // than vwapSkip 1-minute ATRs past the RTH VWAP on the breakout's own side -- the move is already stretched. Read
+    // from the 1-minute bars, so only on a 1-minute chart; outside RTH there is no VWAP and nothing is skipped.
+    B.vwapDist = B.sig !== 0 && gate.vw1 === gate.vw1 && gate.atr1 > 0 ? (B.sig * (gate.c1 - gate.vw1)) / gate.atr1 : NaN;
+    B.vwapOk = !(K.vwapSkip > 0) || !(B.vwapDist >= K.vwapSkip);
+    B.gateOk = B.weekOk && B.htfOk && B.vwapOk;
     B.enter = B.sig !== 0 && B.gateOk;
     this.b2[k] = B;
     if (k >= 256) { this.b2[k - 256] = undefined; this.s2[k - 256] = undefined; }
@@ -372,7 +421,14 @@ class mnqDonchian1m {
     if (prev && prev.wkKey !== wkKey) { pH = prev.wH; pL = prev.wL; wH = -Infinity; wL = Infinity; }
     wH = Math.max(wH, h); wL = Math.min(wL, l);
 
-    const M = { ms, minGap, wkKey, wH, wL, pH, pL, agg: prev ? prev.agg : null, k: prev ? prev.k : 0, last: prev ? prev.last : null };
+    // the RTH VWAP (typical price x volume from 08:30 CT) and the 1-minute ATR 14 (EMA of the true range), as of this bar
+    const sk1 = sessionOf(ms), ct1 = ctOf(ms), v = typeof d.volume === "function" ? Number(d.volume()) || 0 : 0;
+    let vS = prev && prev.sk1 === sk1 ? prev.vS : 0, vPV = prev && prev.sk1 === sk1 ? prev.vPV : 0, vw1 = NaN;
+    if (ct1 >= 510 && ct1 < 900 && tfChart === 60000) { const tp = (h + l + c) / 3; vS += v; vPV += tp * v; vw1 = vS > 0 ? vPV / vS : tp; }
+    const tr1 = prev ? Math.max(h - l, Math.abs(h - prev.c1), Math.abs(l - prev.c1)) : h - l;
+    const atr1 = prev && Number.isFinite(prev.atr1) ? (2 / 15) * tr1 + (13 / 15) * prev.atr1 : tr1;
+    const M = { ms, minGap, wkKey, wH, wL, pH, pL, agg: prev ? prev.agg : null, k: prev ? prev.k : 0, last: prev ? prev.last : null,
+                sk1, vS, vPV, vw1, atr1: tfChart === 60000 ? atr1 : NaN, c1: c };
     const closes = [];
     const bucket = Math.floor(ms / K.tfMs);
     // a 2-minute bar left open by the bar before (its second minute was forming, or missing): it is finished now
@@ -415,9 +471,11 @@ class mnqDonchian1m {
       for (const r of closes) {
         const { B, S, ev, pre, prevB, x } = r, off = Math.max(B.atr * 0.35, K.tick * 4);
         if (B.sig !== 0 && !B.gateOk && !blockedOf(S, K)) {
-          // past last week's range: no order, but it still exits and cancels
+          // refused by a gate: no order, but it still exits and cancels
           const long = B.sig === 1, closes2 = S.pos === -B.sig;
-          if (P.showSkipped !== false || closes2) text("s", x, long ? B.l - off : B.h + off, (long ? "▲ past week high" : "▼ past week low") + (closes2 ? " · closes trade" : ""), COL.grey, "centerMiddle", 11, false);
+          const why = !B.weekOk ? (long ? "past week high" : "past week low") : !B.htfOk ? K.emaTf + "m trend " + (B.htf === 1 ? "up" : B.htf === -1 ? "down" : "flat")
+            : "stretched " + down(B.vwapDist, 1) + " ATR past VWAP";
+          if (P.showSkipped !== false || closes2) text("s", x, long ? B.l - off : B.h + off, (long ? "▲ " : "▼ ") + why + (closes2 ? " · closes trade" : ""), COL.grey, "centerMiddle", 11, false);
         } else if (B.sig !== 0 && (pre || !blockedOf(S, K))) {
           const long = B.sig === 1, mark = B.rescued ? (long ? "△" : "▽") : (long ? "▲" : "▼");
           const col = long ? COL.up : COL.dn, y = long ? B.l - off : B.h + off;
@@ -468,12 +526,13 @@ class mnqDonchian1m {
 
 module.exports = {
   name: "mnqDonchian1m",
-  description: "MNQ Donchian on a 1-minute chart (2-minute book): 50K shipped or 25K best",
+  description: "MNQ Donchian on a 1-minute chart (2-minute book): 50K shipped, 25K best, or the $1,250 bot with the VWAP skip",
   calculator: mnqDonchian1m,
   params: {
-    preset: predef.paramSpecs.enum({ shipped50k: "50K shipped (the 50K bot's book)", best25k: "25K best (the 60% loop's 25K setting)" }, "shipped50k"),
+    preset: predef.paramSpecs.enum({ shipped50k: "50K shipped (the 50K bot's book)", best25k: "25K best (the 60% loop's 25K setting)", bot1250: "25K $1,250 bot (donchian_1250) + VWAP skip" }, "shipped50k"),
+    vwapSkip: predef.paramSpecs.enum({ preset: "As the preset (on for the $1,250 bot)", on: "On: skip signals over 7.3 1-min ATRs past VWAP", off: "Off" }, "preset"),
     updates: predef.paramSpecs.enum({ close: "At bar close: a 2-minute bar counts once it has finished", live: "Live: also the 2-minute bar still forming" }, "close"),
-    contracts: predef.paramSpecs.period(8),
+    contracts: predef.paramSpecs.number(0, 1, 0),   // 0 = the preset's size (8 / pressing 1-2 / 4 with late 2)
     showChannel: predef.paramSpecs.bool(true),
     showWeek: predef.paramSpecs.bool(true),
     showTrend: predef.paramSpecs.bool(true),
