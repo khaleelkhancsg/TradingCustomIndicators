@@ -613,9 +613,11 @@ class mnqDonchian1m {
     // A signal's labels: starting just right of its candle and running right, into the room a breakout moves away from,
     // `dy` pixels below a buy's low (above a sell's high). Pixels, not points, so the lines keep apart at any zoom and stay
     // clear of the candle; the stop / target labels sit on the other side, to the left.
+    // x is the candle itself (du only) and the gap from it is two spaces: a point with op() on BOTH axes drew no text at all on
+    // Tradovate (2026-12-16), while every label that has drawn there offsets one axis only, as mnqDonchian1250.js does
     const block = (key, xi, y, dy, str, fill, size, bold) => items.push({
-      tag: "Text", key: key + "_" + xi, text: str,
-      point: { x: xAt(xi, 8), y: op && px ? op(du(y), dy > 0 ? "+" : "-", px(Math.abs(dy))) : du(y) },
+      tag: "Text", key: key + "_" + xi, text: "  " + str,
+      point: { x: du(xi), y: op && px ? op(du(y), dy > 0 ? "+" : "-", px(Math.abs(dy))) : du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     if (idx >= 20 && tfChart !== 60000 && tfChart !== 120000) {
       if (idx === 20 || ctOf(ms) === K.startCt) text("tf", idx, h, "mnqDonchian1m needs a 1- or 2-MINUTE chart", COL.gold, "centerMiddle", 13, true);
