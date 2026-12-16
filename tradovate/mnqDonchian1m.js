@@ -76,8 +76,9 @@
  *
  * WHERE LABELS GO (2026-12-15, 16): a signal's lines start at its candle and run right, below a buy's low / above a
  * sell's high, spaced in pixels so they stay apart and off the candles at any zoom. The BUY STOP / SL / TP labels sit at
- * the line they name (yellow / red / green), centred 15 bars along it, on the side away from price (a buy's entry and
- * target above their lines, its stop below); fills and exits go just below the line at their bar. Labels are each bar's own items, so Tradovate
+ * the start of the line they name (yellow / red / green), reading along it, on the side away from price (a buy's entry
+ * and target above their lines, its stop below), pinned to the line at any zoom; fills and exits go just below the line at
+ * their bar. Labels are each bar's own items, so Tradovate
  * draws a label while its bar is on screen (global items on historical bars drew nothing at all there). A bar that also closed a trade
  * starts its signal lines beyond that exit's label. A run of re-armed signals the same way labels its order once (the
  * lines show the levels), and grey labels (refusals) thin out to one per side in any
@@ -636,18 +637,14 @@ class mnqDonchian1m {
     // clear of the candle; the stop / target labels sit on the other side, to the left.
     // x is the candle itself (du only) and the gap from it is two spaces: a point with op() on BOTH axes drew no text at all on
     // Tradovate (2026-12-16), while every label that has drawn there offsets one axis only, as mnqDonchian1250.js does
-    // An order line's label sits ON its yellow / red / green line: centred 15 bars along it (the line starts at the signal's
-    // bar), just above it. Centred, because Tradovate does not say which way its left / right alignments run. What happened
-    // on a line (a fill, an exit) goes just BELOW it at its bar, so the two never sit on each other.
-    // on the side of its line away from price (`up` true: above), so a stop close under a buy sits below the signal's lines
-    // An item never points at a bar that has not happened yet, and is never global: global items on historical bars drew
-    // nothing on Tradovate (2026-12-16; the platform's working indicators emit global items only on the last bar, a few fixed
-    // keys). So an order label is queued here and drawn by the bar 15 along the line, as that bar's own item.
-    // The queue lives in this bar's own state (copied from the bar before), so a bar read again while it forms starts from
-    // the bar before's queue: a label queued by a superseded read is gone.
-    const along = Math.max(5, Math.round(900000 / tfChart));   // about 15 minutes of the chart's bars
-    M.pend = prev && prev.pend ? prev.pend.filter((q) => idx <= q.xi + q.n) : [];
-    const onLine = (key, xi, p2, str, fill, up) => { const k5 = key + "_" + xi; M.pend = M.pend.filter((q) => q.k !== k5); M.pend.push({ k: k5, xi, n: along, p2, str, fill, up }); };
+    // An order line's label starts where its yellow / red / green line starts (the signal's bar: the lines are drawn from
+    // it) and reads along it, 8 pixels off it on the side away from price (`up` true: above), so a buy's stop label sits below
+    // its red line. Pinned to the line's start in bars and to the line in pixels, so it stays on it at any zoom (2026-12-16:
+    // a label set 15 bars along drifted off lines shorter than that as the chart zoomed). Every item here is its own bar's
+    // item and points at no later bar; none is global (global items on historical bars drew nothing on Tradovate).
+    // What happened on a line (a fill, an exit) goes just BELOW it at its bar.
+    const onLine = (key, xi, p2, str, fill, up) => items.push({ tag: "Text", key: key + "_" + xi, text: "  " + str,
+      point: { x: du(xi), y: op && px ? op(du(p2), up ? "-" : "+", px(8)) : du(p2) }, style: { fontSize: 10, fontWeight: "normal", fill }, textAlignment: "leftMiddle" });
     const underLine = (key, xi, p2, str, fill, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, text: "  " + str,
       point: { x: du(xi), y: op && px ? op(du(p2), "+", px(9)) : du(p2) }, style: { fontSize: size || 10, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     const block = (key, xi, y, dy, str, fill, size, bold) => items.push({
@@ -770,12 +767,6 @@ class mnqDonchian1m {
         // DAY DONE: one line beyond the exit's label, on the side away from price (above an exit above the close, below one under it)
         if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, 23, (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? "DAY DONE " : "BOT DAY DONE ") + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? ")" : "; signals go on)"), COL.day, 10, true); }
         if (ev.expire) underLine("e", x, ev.expire.px, ev.expire.why, COL.grey, 9, false);
-      }
-      // drawn by the bar 15 along the line, as that bar's own item
-      for (const q of M.pend) {
-        if (idx !== q.xi + q.n) continue;
-        items.push({ tag: "Text", key: q.k, text: q.str, point: { x: du(idx), y: op && px ? op(du(q.p2), q.up ? "-" : "+", px(8)) : du(q.p2) },
-          style: { fontSize: 10, fontWeight: "normal", fill: q.fill }, textAlignment: "centerMiddle" });
       }
       if (items.length) out.graphics = { items };
     }
