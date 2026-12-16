@@ -51,9 +51,10 @@
  *
  * WHAT IS DRAWN (on the 1-minute candle where the 2-minute bar closed)
  *   thin green/red lines   the Donchian channel the forming 2-minute bar is judged against
- *   grey dashed lines      the round 100 at or below price and the one above it (showRound100)
- *   amber dashed lines     the high-volume nodes of the 5 sessions before this one (showHvn), those within 0.75 of the
- *                          average RTH range of price. Context only: HVNs showed no bounce or break edge in the lab
+ *   grey dashed lines      every round 100 the session has reached (showRound100), each labelled, from where price first
+ *                          came to it to now
+ *   amber dashed lines     the 4 high-volume nodes of the 5 sessions before this one (showHvn), "HVN 29,712", across the
+ *                          whole session. Context only: HVNs showed no bounce or break edge in the lab
  *   grey dotted lines      last week's high and low (25K best: the no-chase lines)
  *   ▲ BUY n / ▼ SELL n     a signal and what it places: a stop-entry (50K, $1,250 bot) or a market order at the next
  *                          open (25K best). ▲ 10m trend down / ▲ stretched 8.1 ATR past VWAP: refused by a gate.
@@ -452,7 +453,7 @@ function refusal(B, K) {
   return "× " + r.join(" · ");
 }
 const usd = (v) => (v >= 0 ? "+$" : "-$") + String(Math.round(Math.abs(v))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-const COL = { up: "#26a65b", dn: "#d1566e", gold: "#e0c341", time: "#e0893a", grey: "#9aa4b2", day: "#c9a0ff", week: "#8a8f98" };
+const COL = { up: "#26a65b", dn: "#d1566e", gold: "#e0c341", time: "#e0893a", grey: "#9aa4b2", day: "#c9a0ff", week: "#8a8f98", round: "#7d8590", hvn: "#c08a3e" };
 const num = (v, d) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
 
 class mnqDonchian1m {
@@ -630,24 +631,34 @@ class mnqDonchian1m {
     if (P.showChannel !== false && L2 && Number.isFinite(L2.ndh)) { out.dcHigh = L2.ndh; out.dcLow = L2.ndl; }
     if (P.showWeek !== false && K.weekGate && Number.isFinite(pH)) { out.weekHigh = pH; out.weekLow = pL; }
     if (P.showTrend !== false && K.rescueMin > 0 && L2 && L2.B.settled) { out.trendFast = L2.B.tF; out.trendSlow = L2.B.tS; }
-    // the 5-session HVNs within 0.75 of the average RTH range of this bar's close, dashed (the far ones are left out so the
-    // price scale stays tight); a session's nodes are fixed, and a new session's start a bar late so no line joins them
-    if (P.showHvn !== false && this.cp && this.cp.hvn) {
-      const hv = this.cp.hvn, sameSes = prev && prev.sk1 === sk1;
-      hv.prices.forEach((p2, q) => { if (sameSes && Math.abs(p2 - c) <= 0.75 * hv.U) out["hvn" + q] = p2; });
-    }
-    // the round 100s either side of price: the one at or below this bar's close and the one above, dashed (two only, so the
-    // price scale stays tight). Each level keeps its own plot (by its hundred, odd or even), so a line never jumps to
-    // another level; where a plot moves on to a new level it skips a bar.
-    M.r100 = prev && prev.r100 ? prev.r100.slice() : [NaN, NaN];
-    if (P.showRound100 !== false) {
-      const base = Math.floor(c / 100) * 100;
-      for (let j = 0; j <= 1; j++) {
-        const lv = base + 100 * j, slot = ((Math.round(lv / 100) % 2) + 2) % 2, was = prev && prev.r100 ? prev.r100[slot] : NaN;
-        M.r100[slot] = lv;
-        if (was === lv) out["round" + slot] = lv;
-      }
-    }
+    // The dashed level lines are GRAPHICS, not plots (2026-12-16): a plot is one line that had to jump from level to level,
+    // so lines came and went and could be joined across levels. Each level is now its own horizontal segment, one per session,
+    // from where it began to this bar, with a fixed global key so each bar's longer copy replaces the last. Graphics do not
+    // stretch the price scale, so every round 100 the session has reached is drawn, not just the two nearest.
+    const sesNew = !prev || prev.sk1 !== sk1;
+    M.sesStart = sesNew ? idx : prev.sesStart;
+    M.sHi = sesNew ? h : Math.max(prev.sHi, h); M.sLo = sesNew ? l : Math.min(prev.sLo, l);
+    M.rs = sesNew || !prev.rs ? {} : Object.assign({}, prev.rs);   // round 100 -> the bar its line starts
+    for (let lv = Math.floor(M.sLo / 100) * 100; lv <= Math.ceil(M.sHi / 100) * 100; lv += 100) if (M.rs[lv] === undefined) M.rs[lv] = idx;
+    M.hvnP = this.cp && this.cp.hvn && this.cp.sk === sk1 ? this.cp.hvn.prices : null;
+    // the session's first RTH bar: the labels sit there (or where a line starts, if later), where a day's chart is looked at
+    const inRth1 = ct1 >= 510 && ct1 < 900;
+    M.rth0 = sesNew || prev.rth0 === undefined ? (inRth1 ? idx : undefined) : prev.rth0;
+    const levelLine = (key, from, to, p2, color) => items.push({ tag: "LineSegments", key, global: true, lineStyle: { lineWidth: 1, color, lineStyle: 3 },
+      lines: [{ tag: "Line", a: { x: du(from), y: du(p2) }, b: { x: du(to), y: du(p2) }, infiniteStart: false, infiniteEnd: false }] });
+    const levelText = (key, from, p2, str, color) => items.push({ tag: "Text", key, global: true, text: str,
+      point: { x: du(from), y: op && px ? op(du(p2), "-", px(7)) : du(p2) }, style: { fontSize: 9, fill: color }, textAlignment: "leftMiddle" });
+    // a session's lines, to bar `to`: every round 100 from the one at or below its low to the one at or above its high, and
+    // the 4 high-volume nodes of the 5 sessions before it
+    const sessionLines = (sk, q0, rs, hv, to, r0) => {
+      const at = (from) => (r0 !== undefined && r0 <= to ? Math.max(from, r0) : from);
+      if (P.showRound100 !== false && rs) for (const k3 of Object.keys(rs)) { const lv = Number(k3); levelLine("r100_" + sk + "_" + lv, rs[lv], to, lv, COL.round); levelText("r100t_" + sk + "_" + lv, at(rs[lv]), lv, thou(lv), COL.round); }
+      if (P.showHvn !== false && hv) hv.forEach((p2, q) => { levelLine("hvn_" + sk + "_" + q, q0, to, p2, COL.hvn); levelText("hvnt_" + sk + "_" + q, at(q0), p2, "HVN " + thou(p2), COL.hvn); });
+    };
+    // drawn once a session has ended (at the next session's first bar, to its last bar), and for the session in progress on
+    // the newest bar only: each key's last copy is the one that stays, so nothing is drawn bar after bar while history loads
+    if (sesNew && prev) sessionLines(prev.sk1, prev.sesStart, prev.rs, prev.hvnP, idx - 1, prev.rth0);
+    if (typeof d.isLast !== "function" || d.isLast()) sessionLines(sk1, M.sesStart, M.rs, M.hvnP, idx, M.rth0);
     if (L2) {
       const S = L2.S, put = (set, key, v) => { out[key + SETS[set]] = v; };
       if (L2.pre && !L2.pre.market) { const set = S.armCount % NSETS; put(set, "trig", L2.pre.px); put(set, "stop", L2.pre.sl); put(set, "target", L2.pre.tp); }
@@ -655,7 +666,8 @@ class mnqDonchian1m {
       if (S.pos !== 0) { put(S.posSet, "stop", S.sl); put(S.posSet, "target", S.tp); }
     }
 
-    if (P.showMarkers !== false) {
+    if (P.showMarkers === false) { if (items.length) out.graphics = { items }; }
+    else {
       const labels = P.showLineLabels !== false, why = P.showWhy !== false;
       for (const r of closes) {
         const { B, S, ev, pre, prevB, x, k: k2 } = r;
@@ -757,8 +769,6 @@ module.exports = {
     dcHigh: { title: "Donchian high" }, dcLow: { title: "Donchian low" },
     weekHigh: { title: "Last week's high" }, weekLow: { title: "Last week's low" },
     trendFast: { title: "Trend EMA 125" }, trendSlow: { title: "Trend EMA 500" },
-    round0: { title: "Round 100 (even)" }, round1: { title: "Round 100 (odd)" },
-    hvn0: { title: "HVN 1 (5-session)" }, hvn1: { title: "HVN 2 (5-session)" }, hvn2: { title: "HVN 3 (5-session)" }, hvn3: { title: "HVN 4 (5-session)" },
     trigA: { title: "Stop-entry" }, stopA: { title: "Stop" }, targetA: { title: "Target" },
     trigB: { title: "Stop-entry (2)" }, stopB: { title: "Stop (2)" }, targetB: { title: "Target (2)" },
     trigC: { title: "Stop-entry (3)" }, stopC: { title: "Stop (3)" }, targetC: { title: "Target (3)" },
@@ -768,8 +778,6 @@ module.exports = {
     dark: {
       dcHigh: { color: "#3d7a5a" }, dcLow: { color: "#7a3d3d" }, weekHigh: { color: "#8a8f98" }, weekLow: { color: "#8a8f98" },
       trendFast: { color: "#4a6f99" }, trendSlow: { color: "#6f5a99" },
-      round0: { color: "#7d8590", lineStyle: 3 }, round1: { color: "#7d8590", lineStyle: 3 },
-      hvn0: { color: "#c08a3e", lineStyle: 3 }, hvn1: { color: "#c08a3e", lineStyle: 3 }, hvn2: { color: "#c08a3e", lineStyle: 3 }, hvn3: { color: "#c08a3e", lineStyle: 3 },
       trigA: { color: "#e0c341" }, stopA: { color: "#d1566e" }, targetA: { color: "#26a65b" },
       trigB: { color: "#e0c341" }, stopB: { color: "#d1566e" }, targetB: { color: "#26a65b" },
       trigC: { color: "#e0c341" }, stopC: { color: "#d1566e" }, targetC: { color: "#26a65b" },
