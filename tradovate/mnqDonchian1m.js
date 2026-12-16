@@ -73,10 +73,13 @@
  *   DAY DONE (day limit)   the platform's daily loss limit: no order after it either way (the account is closed for the
  *                          day); later signals show as "day limit hit, no order"
  *
- * WHERE LABELS GO (2026-12-15): a signal's lines start just right of its candle and run right, below a buy's low /
- * above a sell's high, spaced in pixels so they stay apart and off the candles at any zoom; the stop / target labels sit to
- * the left. A bar that also closed a trade starts its signal lines beyond that exit's label. A run of re-armed signals the
- * same way labels its order once (the lines show the levels), and grey labels (refusals) thin out to one per side in any
+ * WHERE LABELS GO (2026-12-15, 16): a signal's lines start at its candle and run right, below a buy's low / above a
+ * sell's high, spaced in pixels so they stay apart and off the candles at any zoom. The BUY STOP / SL / TP labels sit at
+ * the line they name (yellow / red / green), centred 15 bars along it, on the side away from price (a buy's entry and
+ * target above their lines, its stop below); fills and exits go just below the line at their bar. Every label is a global item: Tradovate draws a
+ * per-bar item only while its bar is on screen, so labels vanished as the chart moved. A bar that also closed a trade
+ * starts its signal lines beyond that exit's label. A run of re-armed signals the same way labels its order once (the
+ * lines show the levels), and grey labels (refusals) thin out to one per side in any
  * 5 two-minute bars. On 21 day / preset pairs of 2025-26 the mock's overlap count fell from 208 to 103.
  *
  * The day rules are modelled from this indicator's own trades: it assumes the account trades nothing else.
@@ -606,18 +609,26 @@ class mnqDonchian1m {
     const out = {};
     const items = [];
     const text = (key, x, y, str, fill, align, size, bold, dy) => items.push({
-      tag: "Text", key: key + "_" + x, text: str,
+      tag: "Text", key: key + "_" + x, global: true, text: str,
       point: { x: du(x), y: dy && op && px ? op(du(y), dy > 0 ? "+" : "-", px(Math.abs(dy))) : du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: align || "centerMiddle" });
-    const textAt = (key, xv, xi, y, str, fill, align, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, text: str, point: { x: xv, y: du(y) },
+    const textAt = (key, xv, xi, y, str, fill, align, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, global: true, text: str, point: { x: xv, y: du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: align || "centerMiddle" });
     // A signal's labels: starting just right of its candle and running right, into the room a breakout moves away from,
     // `dy` pixels below a buy's low (above a sell's high). Pixels, not points, so the lines keep apart at any zoom and stay
     // clear of the candle; the stop / target labels sit on the other side, to the left.
     // x is the candle itself (du only) and the gap from it is two spaces: a point with op() on BOTH axes drew no text at all on
     // Tradovate (2026-12-16), while every label that has drawn there offsets one axis only, as mnqDonchian1250.js does
+    // An order line's label sits ON its yellow / red / green line: centred 15 bars along it (the line starts at the signal's
+    // bar), just above it. Centred, because Tradovate does not say which way its left / right alignments run. What happened
+    // on a line (a fill, an exit) goes just BELOW it at its bar, so the two never sit on each other.
+    // on the side of its line away from price (`up` true: above), so a stop close under a buy sits below the signal's lines
+    const onLine = (key, xi, p2, str, fill, up) => items.push({ tag: "Text", key: key + "_" + xi, global: true, text: str,
+      point: { x: du(xi + 15), y: op && px ? op(du(p2), up ? "-" : "+", px(8)) : du(p2) }, style: { fontSize: 10, fontWeight: "normal", fill }, textAlignment: "centerMiddle" });
+    const underLine = (key, xi, p2, str, fill, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, global: true, text: "  " + str,
+      point: { x: du(xi), y: op && px ? op(du(p2), "+", px(9)) : du(p2) }, style: { fontSize: size || 10, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     const block = (key, xi, y, dy, str, fill, size, bold) => items.push({
-      tag: "Text", key: key + "_" + xi, text: "  " + str,
+      tag: "Text", key: key + "_" + xi, global: true, text: "  " + str,
       point: { x: du(xi), y: op && px ? op(du(y), dy > 0 ? "+" : "-", px(Math.abs(dy))) : du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     if (idx >= 20 && tfChart !== 60000 && tfChart !== 120000) {
@@ -708,9 +719,9 @@ class mnqDonchian1m {
             block("g", x, y, (y0 + (showWhy2 ? 27 : 14)) * sg, line, B.tagNet > 0 ? COL.up : B.tagNet < 0 ? COL.dn : COL.week, 10, B.tagNet !== 0);
           }
           if (pre && labels && !(prevB && prevB.sig === B.sig && S.armDir === B.sig)) {
-            if (!pre.market) textAt("lt", xAt(x, -6), x, pre.px, (long ? "BUY STOP " : "SELL STOP ") + pre.px.toFixed(2), COL.gold, "rightMiddle", 10);
-            textAt("ls", xAt(x, -6), x, pre.sl, "SL " + (pre.market ? "~" : "") + pre.sl.toFixed(2) + (pre.capped ? " · day limit" : ""), COL.dn, "rightMiddle", 10);
-            textAt("lp", xAt(x, -6), x, pre.tp, "TP " + (pre.market ? "~" : "") + pre.tp.toFixed(2), COL.up, "rightMiddle", 10);
+            if (!pre.market) onLine("lt", x, pre.px, (long ? "BUY STOP " : "SELL STOP ") + pre.px.toFixed(2), COL.gold, long);
+            onLine("ls", x, pre.sl, "SL " + (pre.market ? "~" : "") + pre.sl.toFixed(2) + (pre.capped ? " · day limit" : ""), COL.dn, !long);
+            onLine("lp", x, pre.tp, "TP " + (pre.market ? "~" : "") + pre.tp.toFixed(2), COL.up, long);
           }
         } else if (B.sig === 0 && B.side !== 0 && B.inWin && P.showSkipped !== false && S.pos !== B.side && !halted && !(prevB && prevB.side === B.side) && !greyNear(1) && !greyNear(-1)) {
           block("r", x, B.side === 1 ? B.l : B.h, B.side === 1 ? 12 : -12, refusal(B, K), COL.grey, 9, false); B.labSide = B.side;
@@ -718,21 +729,21 @@ class mnqDonchian1m {
         if (ev.fill) {
           const f = ev.fill;
           text("f", x, f.px, "●", COL.gold, "centerMiddle", 12, true);
-          textAt("fl", xAt(x, 8), x, f.px, (f.dir === 1 ? "BOUGHT " : "SOLD ") + f.lots + " @ " + f.px.toFixed(2) + (f.limit ? " (limit)" : f.market ? " (open)" : ""), COL.gold, "leftMiddle", 10);
+          underLine("fl", x, f.px, (f.dir === 1 ? "BOUGHT " : "SOLD ") + f.lots + " @ " + f.px.toFixed(2) + (f.limit ? " (limit)" : f.market ? " (open)" : ""), COL.gold, 10, false);
         }
         if (ev.exit0) {
           const e = ev.exit0, name0 = e.why === "TIME" ? "TIME " + 2 * K.timeExitBars + "m" : e.why;
-          textAt("x0", xAt(x, 8), x, e.px, name0 + " " + usd(e.pnl), e.why === "TP" ? COL.up : e.why === "SL" ? COL.dn : COL.grey, "leftMiddle", 11, true);
+          underLine("x0", x, e.px, name0 + " " + usd(e.pnl), e.why === "TP" ? COL.up : e.why === "SL" ? COL.dn : COL.grey, 11, true);
         }
         if (ev.exit) {
           const e = ev.exit, name = e.why === "TIME" ? "TIME " + 2 * K.timeExitBars + "m" : e.early ? "FLAT early close" : e.why;
           const fill = e.why === "TP" ? COL.up : e.why === "SL" ? COL.dn : e.why === "TIME" ? COL.time : COL.grey;
           const ex = e.early && e.at !== undefined ? e.at : x;
-          textAt("x", xAt(ex, 8), ex, e.px, name + " " + usd(e.pnl) + (e.capped ? " · day limit" : ""), fill, "leftMiddle", 11, true);
+          underLine("x", ex, e.px, name + " " + usd(e.pnl) + (e.capped ? " · day limit" : ""), fill, 11, true);
         }
         // DAY DONE: one line beyond the exit's label, on the side away from price (above an exit above the close, below one under it)
-        if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, ey >= B.c ? -14 : 14, (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? "DAY DONE " : "BOT DAY DONE ") + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? ")" : "; signals go on)"), COL.day, 10, true); }
-        if (ev.expire) textAt("e", xAt(x, 6), x, ev.expire.px, ev.expire.why, COL.grey, "leftMiddle", 9);
+        if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, 23, (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? "DAY DONE " : "BOT DAY DONE ") + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? ")" : "; signals go on)"), COL.day, 10, true); }
+        if (ev.expire) underLine("e", x, ev.expire.px, ev.expire.why, COL.grey, 9, false);
       }
       if (items.length) out.graphics = { items };
     }
