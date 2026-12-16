@@ -1,6 +1,7 @@
 /*
- * MNQ Donchian on a 1-MINUTE chart: calculated on 2-minute bars, drawn on the 1-minute candles.
- * (It also runs on a 2-minute chart, bar for bar.)
+ * MNQ Donchian on a 1-MINUTE (or 30-SECOND) chart: calculated on 2-minute bars, drawn on the chart's own candles.
+ * (It also runs on a 2-minute chart, bar for bar. On a 30-second chart it builds the 2-minute bars, and the 1-minute bars
+ * the VWAP skip and the tags read, from the 30-second ones: the same signals and trades as on a 1-minute chart.)
  *
  * Three presets (`preset`):
  *
@@ -575,7 +576,7 @@ class mnqDonchian1m {
     const prev = idx > 0 ? this.m[idx - 1] : undefined;
     const gap = prev ? ms - prev.ms : Infinity;
     const minGap = Math.min(prev ? prev.minGap : Infinity, gap > 0 ? gap : Infinity);
-    const tfChart = minGap === 60000 || minGap === 120000 ? minGap : minGap === Infinity ? 60000 : minGap;
+    const tfChart = minGap === 30000 || minGap === 60000 || minGap === 120000 ? minGap : minGap === Infinity ? 60000 : minGap;
     if (P.barTimeIsClose) ms -= tfChart;
     const o = d.open(), h = d.high(), l = d.low(), c = d.close();
 
@@ -585,14 +586,30 @@ class mnqDonchian1m {
     if (prev && prev.wkKey !== wkKey) { pH = prev.wH; pL = prev.wL; wH = -Infinity; wL = Infinity; }
     wH = Math.max(wH, h); wL = Math.min(wL, l);
 
-    // the RTH VWAP (typical price x volume from 08:30 CT) and the 1-minute ATR 14 (EMA of the true range), as of this bar
+    // The RTH VWAP (typical price x volume from 08:30 CT) and the 1-minute ATR 14 (EMA of the true range), as of the last
+    // finished MINUTE: the VWAP skip and the tags read 1-minute bars, as the research did. On a 1-minute chart those are the
+    // chart's bars; on a 30-second chart they are built here from its bars (clock-aligned minutes, a minute counting once
+    // its last 30 seconds have closed); on a 2-minute chart there are none, and the skip and the value tag are off.
     const sk1 = sessionOf(ms), ct1 = ctOf(ms), v = typeof d.volume === "function" ? Number(d.volume()) || 0 : 0;
-    let vS = prev && prev.sk1 === sk1 ? prev.vS : 0, vPV = prev && prev.sk1 === sk1 ? prev.vPV : 0, vw1 = NaN;
-    if (ct1 >= 510 && ct1 < 900 && tfChart === 60000) { const tp = (h + l + c) / 3; vS += v; vPV += tp * v; vw1 = vS > 0 ? vPV / vS : tp; }
-    const tr1 = prev ? Math.max(h - l, Math.abs(h - prev.c1), Math.abs(l - prev.c1)) : h - l;
-    const atr1 = prev && Number.isFinite(prev.atr1) ? (2 / 15) * tr1 + (13 / 15) * prev.atr1 : tr1;
+    const sub = tfChart < 60000, mk = Math.floor(ms / 60000), cont = sub && prev && prev.mk === mk && !prev.mDone;
+    const mo = cont ? prev.mo : o, mh = cont ? Math.max(prev.mh, h) : h, ml = cont ? Math.min(prev.ml, l) : l, mc = c, mv = cont ? prev.mv + v : v;
+    const mDone = !sub || ms + tfChart >= (mk + 1) * 60000;
+    const A = prev ? { vS: prev.vS, vPV: prev.vPV, vw1: prev.vw1, atr1: prev.atr1, c1: prev.c1, vsk: prev.vsk } : { vS: 0, vPV: 0, vw1: NaN, atr1: NaN, c1: NaN, vsk: null };
+    const closeMinute = (key, oo, hh, ll, cc, vv) => {
+      const t0 = key * 60000, sk0 = sessionOf(t0), ct0 = ctOf(t0);
+      if (A.vsk !== sk0) { A.vS = 0; A.vPV = 0; A.vsk = sk0; }
+      A.vw1 = NaN;
+      if (ct0 >= 510 && ct0 < 900) { const tp = (hh + ll + cc) / 3; A.vS += vv; A.vPV += tp * vv; A.vw1 = A.vS > 0 ? A.vPV / A.vS : tp; }
+      const tr = Number.isFinite(A.c1) ? Math.max(hh - ll, Math.abs(hh - A.c1), Math.abs(ll - A.c1)) : hh - ll;
+      A.atr1 = Number.isFinite(A.atr1) ? (2 / 15) * tr + (13 / 15) * A.atr1 : tr; A.c1 = cc;
+    };
+    if (tfChart <= 60000) {
+      if (sub && prev && prev.mk !== mk && !prev.mDone) closeMinute(prev.mk, prev.mo, prev.mh, prev.ml, prev.mc, prev.mv);   // a minute a gap left open
+      if (mDone) closeMinute(mk, mo, mh, ml, mc, mv);
+    }
     const M = { ms, minGap, wkKey, wH, wL, pH, pL, agg: prev ? prev.agg : null, k: prev ? prev.k : 0, last: prev ? prev.last : null,
-                sk1, vS, vPV, vw1, atr1: tfChart === 60000 ? atr1 : NaN, c1: c, ct1, l1: l, h1: h, v1: v, idx1: idx };
+                sk1, vS: A.vS, vPV: A.vPV, vw1: A.vw1, atr1: A.atr1, c1: A.c1, vsk: A.vsk, mk, mo, mh, ml, mc, mv, mDone,
+                ct1, l1: l, h1: h, v1: v, idx1: idx };
     this.vpCatchUp(idx);
     if (this.cp.sk !== sk1) this.cpRoll(sk1);   // every bar before this one is in: the new session's HVNs are ready now
     const closes = [];
@@ -628,16 +645,17 @@ class mnqDonchian1m {
     // keys). So an order label is queued here and drawn by the bar 15 along the line, as that bar's own item.
     // The queue lives in this bar's own state (copied from the bar before), so a bar read again while it forms starts from
     // the bar before's queue: a label queued by a superseded read is gone.
-    M.pend = prev && prev.pend ? prev.pend.filter((q) => idx <= q.xi + 15) : [];
-    const onLine = (key, xi, p2, str, fill, up) => { const k5 = key + "_" + xi; M.pend = M.pend.filter((q) => q.k !== k5); M.pend.push({ k: k5, xi, p2, str, fill, up }); };
+    const along = Math.max(5, Math.round(900000 / tfChart));   // about 15 minutes of the chart's bars
+    M.pend = prev && prev.pend ? prev.pend.filter((q) => idx <= q.xi + q.n) : [];
+    const onLine = (key, xi, p2, str, fill, up) => { const k5 = key + "_" + xi; M.pend = M.pend.filter((q) => q.k !== k5); M.pend.push({ k: k5, xi, n: along, p2, str, fill, up }); };
     const underLine = (key, xi, p2, str, fill, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, text: "  " + str,
       point: { x: du(xi), y: op && px ? op(du(p2), "+", px(9)) : du(p2) }, style: { fontSize: size || 10, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     const block = (key, xi, y, dy, str, fill, size, bold) => items.push({
       tag: "Text", key: key + "_" + xi, text: "  " + str,
       point: { x: du(xi), y: op && px ? op(du(y), dy > 0 ? "+" : "-", px(Math.abs(dy))) : du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
-    if (idx >= 20 && tfChart !== 60000 && tfChart !== 120000) {
-      if (idx === 20 || ctOf(ms) === K.startCt) text("tf", idx, h, "mnqDonchian1m needs a 1- or 2-MINUTE chart", COL.gold, "centerMiddle", 13, true);
+    if (idx >= 20 && tfChart !== 30000 && tfChart !== 60000 && tfChart !== 120000) {
+      if (idx === 20 || ctOf(ms) === K.startCt) text("tf", idx, h, "mnqDonchian1m needs a 30-SECOND, 1- or 2-MINUTE chart", COL.gold, "centerMiddle", 13, true);
       if (items.length) out.graphics = { items };
       return out;
     }
@@ -755,7 +773,7 @@ class mnqDonchian1m {
       }
       // drawn by the bar 15 along the line, as that bar's own item
       for (const q of M.pend) {
-        if (idx !== q.xi + 15) continue;
+        if (idx !== q.xi + q.n) continue;
         items.push({ tag: "Text", key: q.k, text: q.str, point: { x: du(idx), y: op && px ? op(du(q.p2), q.up ? "-" : "+", px(8)) : du(q.p2) },
           style: { fontSize: 10, fontWeight: "normal", fill: q.fill }, textAlignment: "centerMiddle" });
       }

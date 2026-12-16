@@ -412,13 +412,13 @@ Left to you, because Cammy judges them by eye:
 
 ## `mnqDonchian1m.js` — MNQ Donchian on a 1-minute chart (50K shipped / 25K best / $1,250 bot + VWAP skip)
 
-The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute chart. On a 1-minute chart it builds the 2-minute bars itself, clock-aligned (:00-:02, :02-:04, ...), from the chart's own bars; on a 2-minute chart it reads them directly. Either way the trades are the same.
+The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute or 30-second chart. On a 1-minute or 30-second chart it builds the 2-minute bars itself, clock-aligned (:00-:02, :02-:04, ...), from the chart's own bars; on a 2-minute chart it reads them directly. Every way the signals and trades are the same. On a 30-second chart it also builds the 1-minute bars the VWAP skip and the tags read (checked by splitting each 1-minute bar into two 30-second bars: the same trades exactly). The developing value area and HVN lines are read from the chart's own bars, so on a 30-second chart they can differ from the 1-minute chart's by a point or two.
 
 ### Install
 
 1. In Tradovate, open the custom indicator code editor and create a new indicator.
 2. Paste the **entire** contents of `mnqDonchian1m.js` and save.
-3. Add it to a **1-minute** (or 2-minute) MNQ chart from the indicator list (tagged **MNQ bot**), and pick a `preset`.
+3. Add it to a **1-minute** (or 30-second, or 2-minute) MNQ chart from the indicator list (tagged **MNQ bot**), and pick a `preset`.
 
 ### Chart setup
 
