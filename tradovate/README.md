@@ -442,6 +442,8 @@ The Donchian breakout books, calculated on 2-minute bars and drawn on a 1-minute
 
 **After the day stops** (`dayStops`, since 2026-12-15). `show` (default): the bot's own day stops (the breaker, the profit block, the losing-trade count) are marked `BOT DAY DONE ... (signals go on)`, and the signals and their orders carry on for the rest of the day. The platform's daily loss limit ($600 / $1,000) still stops orders, as Topstep closes the account for the day there: later signals show as `day limit hit, no order`. `bot`: nothing after `DAY DONE`, as the bot trades (the lab's engine checks run this way).
 
+**The entry line.** Once a trade is filled, its yellow line stays at the entry price for as long as the trade is open, alongside its red stop and green target, and is labelled `ENTRY 29706.50` where it ends.
+
 **Live orders across the chart** (`showLiveLines`, on by default). While an order is live on the newest bar (a waiting buy or sell stop, the next order a signal has just set up, an open trade's SL and TP), a solid line in its colour runs through its level across the whole chart, with its price tag at the newest bar. Once it is crossed, filled or cancelled, the full line goes and the order shows as its normal segment, labelled at its end.
 
 **Round 100 lines** (`showRound100`, on by default): a grey dashed line at every round 100 the session has reached, from the one at or below its low to the one at or above its high, each from where price first came to it, labelled at 08:30 (or where it starts, if later). They are drawn as fixed segments, not plots, so a line never jumps between levels and the price scale is not stretched.

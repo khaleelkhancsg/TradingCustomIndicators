@@ -62,7 +62,7 @@
  *                          △/▽ · trend: let through by the slow-trend rescue. · flip: closes the open trade first.
  *                          ▲ past week high: a breakout beyond last week's range, not taken (25K). A bare ▲:
  *                          already in that trade, or too late in the session
- *   gold / red / green     stop-entry, stop, target
+ *   gold / red / green     stop-entry (then the entry, for as long as the trade is open), stop, target
  *   + cleared 29,700 · - into 29,800 · + outside value · + broke a refusal  = +2   (showTags) readings beside a placed
  *                          signal: + adds confidence, - takes it away, no sign = no lean; green / red by the net. They are
  *                          DISPLAY ONLY: a round 100 just cleared / ahead before the target, where the signal sits
@@ -695,7 +695,9 @@ class mnqDonchian1m {
       const pre = L2.pre;
       if (pre && !pre.market) { const set = S.armCount % NSETS; put(set, "trig", pre.px, stopTxt(L2.B.sig) + pre.px.toFixed(2), COL.gold); put(set, "stop", pre.sl, sl(pre.sl, pre.capped), COL.dn); put(set, "target", pre.tp, "TP " + pre.tp.toFixed(2), COL.up); }
       if (S.armDir !== 0) { put(S.armSet, "trig", S.armPx, stopTxt(S.armDir) + S.armPx.toFixed(2), COL.gold); put(S.armSet, "stop", S.armSlPx, sl(S.armSlPx, S.armCapped), COL.dn); put(S.armSet, "target", S.armTpPx, "TP " + S.armTpPx.toFixed(2), COL.up); }
-      if (S.pos !== 0) { put(S.posSet, "stop", S.sl, sl(S.sl, S.capped), COL.dn); put(S.posSet, "target", S.tp, "TP " + S.tp.toFixed(2), COL.up); }
+      // an open trade: its entry (yellow, at the fill: a stop-entry's line simply carries on), its stop and its target, for as
+      // long as the trade is open
+      if (S.pos !== 0) { put(S.posSet, "trig", S.fill, "ENTRY " + S.fill.toFixed(2), COL.gold); put(S.posSet, "stop", S.sl, sl(S.sl, S.capped), COL.dn); put(S.posSet, "target", S.tp, "TP " + S.tp.toFixed(2), COL.up); }
     }
     // Each order line is labelled at its END, like a price tag: just after its last bar, level with the line, so the label
     // keeps to the line at any zoom (2026-12-16: labels set along a line drifted from it as the chart zoomed). A line that
@@ -827,9 +829,9 @@ module.exports = {
     dcHigh: { title: "Donchian high" }, dcLow: { title: "Donchian low" },
     weekHigh: { title: "Last week's high" }, weekLow: { title: "Last week's low" },
     trendFast: { title: "Trend EMA 125" }, trendSlow: { title: "Trend EMA 500" },
-    trigA: { title: "Stop-entry" }, stopA: { title: "Stop" }, targetA: { title: "Target" },
-    trigB: { title: "Stop-entry (2)" }, stopB: { title: "Stop (2)" }, targetB: { title: "Target (2)" },
-    trigC: { title: "Stop-entry (3)" }, stopC: { title: "Stop (3)" }, targetC: { title: "Target (3)" },
+    trigA: { title: "Stop-entry / entry" }, stopA: { title: "Stop" }, targetA: { title: "Target" },
+    trigB: { title: "Stop-entry / entry (2)" }, stopB: { title: "Stop (2)" }, targetB: { title: "Target (2)" },
+    trigC: { title: "Stop-entry / entry (3)" }, stopC: { title: "Stop (3)" }, targetC: { title: "Target (3)" },
   },
   tags: ["MNQ bot"],
   schemeStyles: {
