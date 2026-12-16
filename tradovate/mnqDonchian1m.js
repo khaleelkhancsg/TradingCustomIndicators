@@ -78,7 +78,9 @@
  * sell's high, spaced in pixels so they stay apart and off the candles at any zoom. The BUY STOP / SL / TP labels sit at
  * the END of the line they name (yellow / red / green), just after its last bar and level with it, like a price tag, so
  * they keep to the line at any zoom; lines still running are labelled at the newest bar's right edge. Fills and exits go
- * just below the line at their bar. Labels are each bar's own items, so Tradovate
+ * just below the line at their bar. The orders still live on the newest bar (a waiting buy / sell stop, an open trade's
+ * SL and TP) also span the whole chart as solid lines (showLiveLines); once crossed, filled or cancelled they go back to
+ * their normal segment. Labels are each bar's own items, so Tradovate
  * draws a label while its bar is on screen (global items on historical bars drew nothing at all there). A bar that also closed a trade
  * starts its signal lines beyond that exit's label. A run of re-armed signals the same way labels its order once (the
  * lines show the levels), and grey labels (refusals) thin out to one per side in any
@@ -713,6 +715,18 @@ class mnqDonchian1m {
           style: { fontSize: 10, fontWeight: "normal", fill: b6 ? b6.col : COL.grey }, textAlignment: "leftMiddle" });
       }
     }
+    // The orders live on the newest bar (a stop-entry waiting, the next bar's order a signal has just set up, an open trade's
+    // stop and target) also span the whole chart, a solid line through their level both ways, so they read against any
+    // candle. Once crossed, filled or cancelled, the full line goes (its key is sent again empty: a zero-length line) and the
+    // order shows as it always does. Global items, on the last bar only, fixed keys (as the platform's own indicators do).
+    if (isNewest && P.showLiveLines !== false) for (const set of SETS) for (const kind of ["trig", "stop", "target"]) {
+      const k6 = kind + set, b6 = M.pl[k6];
+      items.push(b6
+        ? { tag: "LineSegments", key: "full_" + k6, global: true, lineStyle: { lineWidth: 1, color: b6.col },
+            lines: [{ tag: "Line", a: { x: du(Math.max(0, idx - 1)), y: du(b6.v) }, b: { x: du(idx), y: du(b6.v) }, infiniteStart: true, infiniteEnd: true }] }
+        : { tag: "LineSegments", key: "full_" + k6, global: true, lineStyle: { lineWidth: 1, color: COL.grey },
+            lines: [{ tag: "Line", a: { x: du(idx), y: du(c) }, b: { x: du(idx), y: du(c) }, infiniteStart: false, infiniteEnd: false }] });
+    }
 
     if (P.showMarkers === false) { if (items.length) out.graphics = { items }; }
     else {
@@ -802,6 +816,7 @@ module.exports = {
     showLineLabels: predef.paramSpecs.bool(true),
     dayStops: predef.paramSpecs.enum({ show: "Signals go on after the bot's day stops (DAY DONE marks them); the daily loss limit still stops orders", bot: "Stop like the bot: nothing after DAY DONE" }, "show"),
     showTags: predef.paramSpecs.bool(true),
+    showLiveLines: predef.paramSpecs.bool(true),
     showRound100: predef.paramSpecs.bool(true),
     showHvn: predef.paramSpecs.bool(true),
     barTimeIsClose: predef.paramSpecs.bool(false),
