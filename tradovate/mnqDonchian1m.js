@@ -76,9 +76,9 @@
  *
  * WHERE LABELS GO (2026-12-15, 16): a signal's lines start at its candle and run right, below a buy's low / above a
  * sell's high, spaced in pixels so they stay apart and off the candles at any zoom. The BUY STOP / SL / TP labels sit at
- * the start of the line they name (yellow / red / green), reading along it, on the side away from price (a buy's entry
- * and target above their lines, its stop below), pinned to the line at any zoom; fills and exits go just below the line at
- * their bar. Labels are each bar's own items, so Tradovate
+ * the END of the line they name (yellow / red / green), just after its last bar and level with it, like a price tag, so
+ * they keep to the line at any zoom; lines still running are labelled at the newest bar's right edge. Fills and exits go
+ * just below the line at their bar. Labels are each bar's own items, so Tradovate
  * draws a label while its bar is on screen (global items on historical bars drew nothing at all there). A bar that also closed a trade
  * starts its signal lines beyond that exit's label. A run of re-armed signals the same way labels its order once (the
  * lines show the levels), and grey labels (refusals) thin out to one per side in any
@@ -637,14 +637,6 @@ class mnqDonchian1m {
     // clear of the candle; the stop / target labels sit on the other side, to the left.
     // x is the candle itself (du only) and the gap from it is two spaces: a point with op() on BOTH axes drew no text at all on
     // Tradovate (2026-12-16), while every label that has drawn there offsets one axis only, as mnqDonchian1250.js does
-    // An order line's label starts where its yellow / red / green line starts (the signal's bar: the lines are drawn from
-    // it) and reads along it, 8 pixels off it on the side away from price (`up` true: above), so a buy's stop label sits below
-    // its red line. Pinned to the line's start in bars and to the line in pixels, so it stays on it at any zoom (2026-12-16:
-    // a label set 15 bars along drifted off lines shorter than that as the chart zoomed). Every item here is its own bar's
-    // item and points at no later bar; none is global (global items on historical bars drew nothing on Tradovate).
-    // What happened on a line (a fill, an exit) goes just BELOW it at its bar.
-    const onLine = (key, xi, p2, str, fill, up) => items.push({ tag: "Text", key: key + "_" + xi, text: "  " + str,
-      point: { x: du(xi), y: op && px ? op(du(p2), up ? "-" : "+", px(8)) : du(p2) }, style: { fontSize: 10, fontWeight: "normal", fill }, textAlignment: "leftMiddle" });
     const underLine = (key, xi, p2, str, fill, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, text: "  " + str,
       point: { x: du(xi), y: op && px ? op(du(p2), "+", px(9)) : du(p2) }, style: { fontSize: size || 10, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     const block = (key, xi, y, dy, str, fill, size, bold) => items.push({
@@ -693,11 +685,33 @@ class mnqDonchian1m {
     } else if (M.rth0 !== undefined && P.showRound100 !== false) {
       for (const k3 of Object.keys(M.rs)) { const lv = Number(k3); if (M.rs[lv] === idx) levelText("r100t_" + lv + "_" + idx, idx, lv, thou(lv), COL.round); }
     }
+    // the order lines, and what each says (for its label)
+    M.pl = {};
     if (L2) {
-      const S = L2.S, put = (set, key, v) => { out[key + SETS[set]] = v; };
-      if (L2.pre && !L2.pre.market) { const set = S.armCount % NSETS; put(set, "trig", L2.pre.px); put(set, "stop", L2.pre.sl); put(set, "target", L2.pre.tp); }
-      if (S.armDir !== 0) { put(S.armSet, "trig", S.armPx); put(S.armSet, "stop", S.armSlPx); put(S.armSet, "target", S.armTpPx); }
-      if (S.pos !== 0) { put(S.posSet, "stop", S.sl); put(S.posSet, "target", S.tp); }
+      const S = L2.S, put = (set, key, v, t, col) => { out[key + SETS[set]] = v; M.pl[key + SETS[set]] = { v, t, col }; };
+      const stopTxt = (d2) => (d2 === 1 ? "BUY STOP " : "SELL STOP "), sl = (v, capped) => "SL " + v.toFixed(2) + (capped ? " · day limit" : "");
+      const pre = L2.pre;
+      if (pre && !pre.market) { const set = S.armCount % NSETS; put(set, "trig", pre.px, stopTxt(L2.B.sig) + pre.px.toFixed(2), COL.gold); put(set, "stop", pre.sl, sl(pre.sl, pre.capped), COL.dn); put(set, "target", pre.tp, "TP " + pre.tp.toFixed(2), COL.up); }
+      if (S.armDir !== 0) { put(S.armSet, "trig", S.armPx, stopTxt(S.armDir) + S.armPx.toFixed(2), COL.gold); put(S.armSet, "stop", S.armSlPx, sl(S.armSlPx, S.armCapped), COL.dn); put(S.armSet, "target", S.armTpPx, "TP " + S.armTpPx.toFixed(2), COL.up); }
+      if (S.pos !== 0) { put(S.posSet, "stop", S.sl, sl(S.sl, S.capped), COL.dn); put(S.posSet, "target", S.tp, "TP " + S.tp.toFixed(2), COL.up); }
+    }
+    // Each order line is labelled at its END, like a price tag: just after its last bar, level with the line, so the label
+    // keeps to the line at any zoom (2026-12-16: labels set along a line drifted from it as the chart zoomed). A line that
+    // ended on the bar before is labelled by this bar (pointing back at that bar); the lines still running on the newest bar
+    // are labelled at its right edge, as the platform's own indicators label the newest bar: global items under fixed keys,
+    // on the last bar only, an empty text where a line is not running.
+    if (P.showMarkers !== false && P.showLineLabels !== false) {
+      if (prev && prev.pl) for (const k6 of Object.keys(prev.pl)) {
+        const a6 = prev.pl[k6], b6 = M.pl[k6];
+        if (b6 && Math.abs(b6.v - a6.v) < 1e-9) continue;
+        items.push({ tag: "Text", key: "end_" + k6 + "_" + (idx - 1), text: a6.t, point: { x: xAt(idx - 1, 4), y: du(a6.v) },
+          style: { fontSize: 10, fontWeight: "normal", fill: a6.col }, textAlignment: "leftMiddle" });
+      }
+      if (isNewest) for (const set of SETS) for (const kind of ["trig", "stop", "target"]) {
+        const k6 = kind + set, b6 = M.pl[k6];
+        items.push({ tag: "Text", key: "now_" + k6, global: true, text: b6 ? b6.t : "", point: { x: xAt(idx, 4), y: du(b6 ? b6.v : c) },
+          style: { fontSize: 10, fontWeight: "normal", fill: b6 ? b6.col : COL.grey }, textAlignment: "leftMiddle" });
+      }
     }
 
     if (P.showMarkers === false) { if (items.length) out.graphics = { items }; }
@@ -740,11 +754,6 @@ class mnqDonchian1m {
             // + adds confidence, - takes it away, no sign = no lean; the net decides the colour
             const line = B.tags.map((g) => (g.s > 0 ? "+ " : g.s < 0 ? "- " : "") + g.t).join(" · ") + "  = " + (B.tagNet > 0 ? "+" : "") + B.tagNet;
             block("g", x, y, (y0 + (showWhy2 ? 27 : 14)) * sg, line, B.tagNet > 0 ? COL.up : B.tagNet < 0 ? COL.dn : COL.week, 10, B.tagNet !== 0);
-          }
-          if (pre && labels && !(prevB && prevB.sig === B.sig && S.armDir === B.sig)) {
-            if (!pre.market) onLine("lt", x, pre.px, (long ? "BUY STOP " : "SELL STOP ") + pre.px.toFixed(2), COL.gold, long);
-            onLine("ls", x, pre.sl, "SL " + (pre.market ? "~" : "") + pre.sl.toFixed(2) + (pre.capped ? " · day limit" : ""), COL.dn, !long);
-            onLine("lp", x, pre.tp, "TP " + (pre.market ? "~" : "") + pre.tp.toFixed(2), COL.up, long);
           }
         } else if (B.sig === 0 && B.side !== 0 && B.inWin && P.showSkipped !== false && S.pos !== B.side && !halted && !(prevB && prevB.side === B.side) && !greyNear(1) && !greyNear(-1)) {
           block("r", x, B.side === 1 ? B.l : B.h, B.side === 1 ? 12 : -12, refusal(B, K), COL.grey, 9, false); B.labSide = B.side;
