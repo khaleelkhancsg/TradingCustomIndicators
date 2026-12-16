@@ -623,8 +623,13 @@ class mnqDonchian1m {
     // bar), just above it. Centred, because Tradovate does not say which way its left / right alignments run. What happened
     // on a line (a fill, an exit) goes just BELOW it at its bar, so the two never sit on each other.
     // on the side of its line away from price (`up` true: above), so a stop close under a buy sits below the signal's lines
-    const onLine = (key, xi, p2, str, fill, up) => items.push({ tag: "Text", key: key + "_" + xi, global: true, text: str,
-      point: { x: du(xi + 15), y: op && px ? op(du(p2), up ? "-" : "+", px(8)) : du(p2) }, style: { fontSize: 10, fontWeight: "normal", fill }, textAlignment: "centerMiddle" });
+    // An item must never point at a bar that has not happened yet (2026-12-16: labels 15 bars ahead of a recent signal left
+    // the indicator drawing nothing on Tradovate). So an order label is kept here and drawn again on each new bar, at the
+    // newest bar, until it reaches its place 15 bars along; its fixed global key means the latest copy is the one shown.
+    // The queue lives in this bar's own state (copied from the bar before), so a bar read again while it forms starts from
+    // the bar before's queue: a label queued by a superseded read is gone.
+    M.pend = prev && prev.pend ? prev.pend.filter((q) => idx <= q.xi + 15) : [];
+    const onLine = (key, xi, p2, str, fill, up) => { const k5 = key + "_" + xi; M.pend = M.pend.filter((q) => q.k !== k5); M.pend.push({ k: k5, xi, p2, str, fill, up }); };
     const underLine = (key, xi, p2, str, fill, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, global: true, text: "  " + str,
       point: { x: du(xi), y: op && px ? op(du(p2), "+", px(9)) : du(p2) }, style: { fontSize: size || 10, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     const block = (key, xi, y, dy, str, fill, size, bold) => items.push({
@@ -744,6 +749,11 @@ class mnqDonchian1m {
         // DAY DONE: one line beyond the exit's label, on the side away from price (above an exit above the close, below one under it)
         if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, 23, (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? "DAY DONE " : "BOT DAY DONE ") + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? ")" : "; signals go on)"), COL.day, 10, true); }
         if (ev.expire) underLine("e", x, ev.expire.px, ev.expire.why, COL.grey, 9, false);
+      }
+      // drawn while this bar is within 15 of the signal, then left where it last was
+      for (const q of M.pend) {
+        items.push({ tag: "Text", key: q.k, global: true, text: q.str, point: { x: du(idx), y: op && px ? op(du(q.p2), q.up ? "-" : "+", px(8)) : du(q.p2) },
+          style: { fontSize: 10, fontWeight: "normal", fill: q.fill }, textAlignment: "centerMiddle" });
       }
       if (items.length) out.graphics = { items };
     }
