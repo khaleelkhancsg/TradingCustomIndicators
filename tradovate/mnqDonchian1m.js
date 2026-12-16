@@ -76,8 +76,8 @@
  * WHERE LABELS GO (2026-12-15, 16): a signal's lines start at its candle and run right, below a buy's low / above a
  * sell's high, spaced in pixels so they stay apart and off the candles at any zoom. The BUY STOP / SL / TP labels sit at
  * the line they name (yellow / red / green), centred 15 bars along it, on the side away from price (a buy's entry and
- * target above their lines, its stop below); fills and exits go just below the line at their bar. Every label is a global item: Tradovate draws a
- * per-bar item only while its bar is on screen, so labels vanished as the chart moved. A bar that also closed a trade
+ * target above their lines, its stop below); fills and exits go just below the line at their bar. Labels are each bar's own items, so Tradovate
+ * draws a label while its bar is on screen (global items on historical bars drew nothing at all there). A bar that also closed a trade
  * starts its signal lines beyond that exit's label. A run of re-armed signals the same way labels its order once (the
  * lines show the levels), and grey labels (refusals) thin out to one per side in any
  * 5 two-minute bars. On 21 day / preset pairs of 2025-26 the mock's overlap count fell from 208 to 103.
@@ -609,10 +609,10 @@ class mnqDonchian1m {
     const out = {};
     const items = [];
     const text = (key, x, y, str, fill, align, size, bold, dy) => items.push({
-      tag: "Text", key: key + "_" + x, global: true, text: str,
+      tag: "Text", key: key + "_" + x, text: str,
       point: { x: du(x), y: dy && op && px ? op(du(y), dy > 0 ? "+" : "-", px(Math.abs(dy))) : du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: align || "centerMiddle" });
-    const textAt = (key, xv, xi, y, str, fill, align, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, global: true, text: str, point: { x: xv, y: du(y) },
+    const textAt = (key, xv, xi, y, str, fill, align, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, text: str, point: { x: xv, y: du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: align || "centerMiddle" });
     // A signal's labels: starting just right of its candle and running right, into the room a breakout moves away from,
     // `dy` pixels below a buy's low (above a sell's high). Pixels, not points, so the lines keep apart at any zoom and stay
@@ -623,17 +623,17 @@ class mnqDonchian1m {
     // bar), just above it. Centred, because Tradovate does not say which way its left / right alignments run. What happened
     // on a line (a fill, an exit) goes just BELOW it at its bar, so the two never sit on each other.
     // on the side of its line away from price (`up` true: above), so a stop close under a buy sits below the signal's lines
-    // An item must never point at a bar that has not happened yet (2026-12-16: labels 15 bars ahead of a recent signal left
-    // the indicator drawing nothing on Tradovate). So an order label is kept here and drawn again on each new bar, at the
-    // newest bar, until it reaches its place 15 bars along; its fixed global key means the latest copy is the one shown.
+    // An item never points at a bar that has not happened yet, and is never global: global items on historical bars drew
+    // nothing on Tradovate (2026-12-16; the platform's working indicators emit global items only on the last bar, a few fixed
+    // keys). So an order label is queued here and drawn by the bar 15 along the line, as that bar's own item.
     // The queue lives in this bar's own state (copied from the bar before), so a bar read again while it forms starts from
     // the bar before's queue: a label queued by a superseded read is gone.
     M.pend = prev && prev.pend ? prev.pend.filter((q) => idx <= q.xi + 15) : [];
     const onLine = (key, xi, p2, str, fill, up) => { const k5 = key + "_" + xi; M.pend = M.pend.filter((q) => q.k !== k5); M.pend.push({ k: k5, xi, p2, str, fill, up }); };
-    const underLine = (key, xi, p2, str, fill, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, global: true, text: "  " + str,
+    const underLine = (key, xi, p2, str, fill, size, bold) => items.push({ tag: "Text", key: key + "_" + xi, text: "  " + str,
       point: { x: du(xi), y: op && px ? op(du(p2), "+", px(9)) : du(p2) }, style: { fontSize: size || 10, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     const block = (key, xi, y, dy, str, fill, size, bold) => items.push({
-      tag: "Text", key: key + "_" + xi, global: true, text: "  " + str,
+      tag: "Text", key: key + "_" + xi, text: "  " + str,
       point: { x: du(xi), y: op && px ? op(du(y), dy > 0 ? "+" : "-", px(Math.abs(dy))) : du(y) },
       style: { fontSize: size || 11, fontWeight: bold ? "bold" : "normal", fill }, textAlignment: "leftMiddle" });
     if (idx >= 20 && tfChart !== 60000 && tfChart !== 120000) {
@@ -649,7 +649,7 @@ class mnqDonchian1m {
     if (P.showTrend !== false && K.rescueMin > 0 && L2 && L2.B.settled) { out.trendFast = L2.B.tF; out.trendSlow = L2.B.tS; }
     // The dashed level lines are GRAPHICS, not plots (2026-12-16): a plot is one line that had to jump from level to level,
     // so lines came and went and could be joined across levels. Each level is now its own horizontal segment, one per session,
-    // from where it began to this bar, with a fixed global key so each bar's longer copy replaces the last. Graphics do not
+    // from where it began to the bar drawing it (see below). Graphics do not
     // stretch the price scale, so every round 100 the session has reached is drawn, not just the two nearest.
     const sesNew = !prev || prev.sk1 !== sk1;
     M.sesStart = sesNew ? idx : prev.sesStart;
@@ -660,21 +660,24 @@ class mnqDonchian1m {
     // the session's first RTH bar: the labels sit there (or where a line starts, if later), where a day's chart is looked at
     const inRth1 = ct1 >= 510 && ct1 < 900;
     M.rth0 = sesNew || prev.rth0 === undefined ? (inRth1 ? idx : undefined) : prev.rth0;
-    const levelLine = (key, from, to, p2, color) => items.push({ tag: "LineSegments", key, global: true, lineStyle: { lineWidth: 1, color, lineStyle: 3 },
+    const levelLine = (key, from, to, p2, color) => items.push({ tag: "LineSegments", key, lineStyle: { lineWidth: 1, color, lineStyle: 3 },
       lines: [{ tag: "Line", a: { x: du(from), y: du(p2) }, b: { x: du(to), y: du(p2) }, infiniteStart: false, infiniteEnd: false }] });
-    const levelText = (key, from, p2, str, color) => items.push({ tag: "Text", key, global: true, text: str,
+    const levelText = (key, from, p2, str, color) => items.push({ tag: "Text", key, text: str,
       point: { x: du(from), y: op && px ? op(du(p2), "-", px(7)) : du(p2) }, style: { fontSize: 9, fill: color }, textAlignment: "leftMiddle" });
-    // a session's lines, to bar `to`: every round 100 from the one at or below its low to the one at or above its high, and
-    // the 4 high-volume nodes of the 5 sessions before it
-    const sessionLines = (sk, q0, rs, hv, to, r0) => {
-      const at = (from) => (r0 !== undefined && r0 <= to ? Math.max(from, r0) : from);
-      if (P.showRound100 !== false && rs) for (const k3 of Object.keys(rs)) { const lv = Number(k3); levelLine("r100_" + sk + "_" + lv, rs[lv], to, lv, COL.round); levelText("r100t_" + sk + "_" + lv, at(rs[lv]), lv, thou(lv), COL.round); }
-      if (P.showHvn !== false && hv) hv.forEach((p2, q) => { levelLine("hvn_" + sk + "_" + q, q0, to, p2, COL.hvn); levelText("hvnt_" + sk + "_" + q, at(q0), p2, "HVN " + thou(p2), COL.hvn); });
-    };
-    // drawn once a session has ended (at the next session's first bar, to its last bar), and for the session in progress on
-    // the newest bar only: each key's last copy is the one that stays, so nothing is drawn bar after bar while history loads
-    if (sesNew && prev) sessionLines(prev.sk1, prev.sesStart, prev.rs, prev.hvnP, idx - 1, prev.rth0);
-    if (typeof d.isLast !== "function" || d.isLast()) sessionLines(sk1, M.sesStart, M.rs, M.hvnP, idx, M.rth0);
+    // Each bar's items are drawn while that bar is on screen. So every 5th bar of the session (and the newest) draws each level
+    // from where it began to itself: whichever of those bars is on screen carries the line. A level's label is its own bar's
+    // item, at 08:30 for the levels standing then, or at the bar a later one began.
+    const isNewest = typeof d.isLast !== "function" || d.isLast();
+    if ((idx - M.sesStart) % 5 === 0 || isNewest) {
+      if (P.showRound100 !== false) for (const k3 of Object.keys(M.rs)) { const lv = Number(k3); levelLine("r100_" + lv + "_" + idx, M.rs[lv], idx, lv, COL.round); }
+      if (P.showHvn !== false && M.hvnP) M.hvnP.forEach((p2, q) => levelLine("hvn" + q + "_" + idx, M.sesStart, idx, p2, COL.hvn));
+    }
+    if (M.rth0 === idx) {
+      if (P.showRound100 !== false) for (const k3 of Object.keys(M.rs)) { const lv = Number(k3); levelText("r100t_" + lv + "_" + idx, idx, lv, thou(lv), COL.round); }
+      if (P.showHvn !== false && M.hvnP) M.hvnP.forEach((p2, q) => levelText("hvnt" + q + "_" + idx, idx, p2, "HVN " + thou(p2), COL.hvn));
+    } else if (M.rth0 !== undefined && P.showRound100 !== false) {
+      for (const k3 of Object.keys(M.rs)) { const lv = Number(k3); if (M.rs[lv] === idx) levelText("r100t_" + lv + "_" + idx, idx, lv, thou(lv), COL.round); }
+    }
     if (L2) {
       const S = L2.S, put = (set, key, v) => { out[key + SETS[set]] = v; };
       if (L2.pre && !L2.pre.market) { const set = S.armCount % NSETS; put(set, "trig", L2.pre.px); put(set, "stop", L2.pre.sl); put(set, "target", L2.pre.tp); }
@@ -750,9 +753,10 @@ class mnqDonchian1m {
         if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, 23, (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? "DAY DONE " : "BOT DAY DONE ") + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? ")" : "; signals go on)"), COL.day, 10, true); }
         if (ev.expire) underLine("e", x, ev.expire.px, ev.expire.why, COL.grey, 9, false);
       }
-      // drawn while this bar is within 15 of the signal, then left where it last was
+      // drawn by the bar 15 along the line, as that bar's own item
       for (const q of M.pend) {
-        items.push({ tag: "Text", key: q.k, global: true, text: q.str, point: { x: du(idx), y: op && px ? op(du(q.p2), q.up ? "-" : "+", px(8)) : du(q.p2) },
+        if (idx !== q.xi + 15) continue;
+        items.push({ tag: "Text", key: q.k, text: q.str, point: { x: du(idx), y: op && px ? op(du(q.p2), q.up ? "-" : "+", px(8)) : du(q.p2) },
           style: { fontSize: 10, fontWeight: "normal", fill: q.fill }, textAlignment: "centerMiddle" });
       }
       if (items.length) out.graphics = { items };
