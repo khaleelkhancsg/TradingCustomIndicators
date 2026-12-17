@@ -134,6 +134,7 @@ function sessionOf(ms) { return Math.floor((ms + (ctOffsetH(ms) + 8) * 3600000) 
 const weekOf = (sk) => Math.floor((sk + 3) / 7);
 function roundTick(p, K) { return Math.floor(p / K.tick + 0.5) * K.tick; }
 const NO_HIST = [];
+const RING = 160;   // the most recent labels the newest bar also draws as global items, so they stay on screen
 
 // ── indicators for 2-minute bar i, from bar i-1's state only (idempotent on re-calls) ──
 function barState(bars, i, prev, o, h, l, c, ms, K) {
@@ -730,8 +731,7 @@ class mnqDonchian1m {
             lines: [{ tag: "Line", a: { x: du(idx), y: du(c) }, b: { x: du(idx), y: du(c) }, infiniteStart: false, infiniteEnd: false }] });
     }
 
-    if (P.showMarkers === false) { if (items.length) out.graphics = { items }; }
-    else {
+    if (P.showMarkers !== false) {
       const labels = P.showLineLabels !== false, why = P.showWhy !== false;
       for (const r of closes) {
         const { B, S, ev, pre, prevB, x, k: k2 } = r;
@@ -793,8 +793,21 @@ class mnqDonchian1m {
         if (ev.dayDone) { const ey = ev.exit ? ev.exit.px : B.c; block("dd", ev.exit && ev.exit.early && ev.exit.at !== undefined ? ev.exit.at : x, ey, 23, (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? "DAY DONE " : "BOT DAY DONE ") + usd(ev.dayDone.day) + " (" + ev.dayDone.reason + (ev.dayDone.reason === "day limit" || K.dayStops === "bot" ? ")" : "; signals go on)"), COL.day, 10, true); }
         if (ev.expire) underLine("e", x, ev.expire.px, ev.expire.why, COL.grey, 9, false);
       }
-      if (items.length) out.graphics = { items };
     }
+    // The newest labels never vanish (2026-12-17). Tradovate draws a bar's own item only while that bar is on screen, so a
+    // label whose bar had just scrolled off went, though its text would still have shown. So each bar's labels also join a
+    // ring of the most recent RING labels, kept in the bar's own state, and the newest bar sends the whole ring again as
+    // global items under fixed keys (rg0, rg1, ...; an empty text where the ring is short): the platform's own pattern,
+    // global items on the last bar only. A recent label's global copy sits exactly on its own bar's copy.
+    const mine = items.filter((it) => it.tag === "Text" && !it.global);
+    M.ring = (prev && prev.ring ? prev.ring : []).concat(mine.map((it) => ({ text: it.text, point: it.point, style: it.style, textAlignment: it.textAlignment })));
+    if (M.ring.length > RING) M.ring = M.ring.slice(M.ring.length - RING);
+    if (isNewest) for (let k = 0; k < RING; k++) {
+      const q = M.ring[k];
+      items.push(q ? { tag: "Text", key: "rg" + k, global: true, text: q.text, point: q.point, style: q.style, textAlignment: q.textAlignment }
+        : { tag: "Text", key: "rg" + k, global: true, text: "", point: { x: du(idx), y: du(c) }, style: { fontSize: 9, fill: COL.grey }, textAlignment: "leftMiddle" });
+    }
+    if (items.length) out.graphics = { items };
     if (P.__research !== undefined) out._ev = { closes, idx };
     return out;
   }

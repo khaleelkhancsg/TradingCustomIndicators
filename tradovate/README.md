@@ -467,6 +467,7 @@ None of these passed the lab's tests on data it was not found on. The research i
 
 ### Notes
 
+- **Labels and scrolling.** Tradovate draws a bar's own label only while that bar is on screen. So the most recent 160 labels (about a week) are also drawn by the newest bar as global labels, and stay put however you scroll; older labels show while their bar is on screen.
 - **`contracts`** is 0 by default: each preset's own size. Set it to trade another size (the $1,250 bot's late size follows at half).
 - **What it trades is the lab's engine, trade for trade:** every 2026 trade on 1-minute bars to the cent (50K 241, 25K best 365, the $1,250 bot 195 without the skip and 130 with it), and every 2026 signal's tags equal the lab's own readings, the same trades on 2-minute bars, and the same again with half-built bars re-mapped before each final call -- `tradovate/verify_1m.mjs` in the backtesting project.
 - **The day rules are modelled from this indicator's own trades.** It assumes the account trades nothing else.
